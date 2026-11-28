@@ -78,6 +78,33 @@ migrations are applied automatically on start-up and are never rewritten once re
   out. A company that is not burning cash gets no month and is told what comes in on average. Both say that
   this is the current rate carried forward and not a forecast. The page, the tool and KPI 28 give one number: a
   test holds them together.
+- **Daftra as an accounting connection** (#71). Daftra joins QuickBooks, Zoho and Xero: the profit and loss by
+  month, the balance sheet, invoices, purchase invoices, the chart of accounts and journal lines, read and never
+  written. Every Daftra account has its own address, so Connections asks for it (`yourcompany.daftra.com`)
+  before the sign-in; only `<name>.daftra.com` and `<name>.daftara.com` are accepted, so the token goes nowhere
+  else. The OAuth app comes from `DESK_DAFTRA_CLIENT_ID` and `DESK_DAFTRA_CLIENT_SECRET`, or from Connections →
+  OAuth apps. Built from Daftra's published API reference and tested on invented data: a real sign-in had not
+  been made when this was written, because the sign-in page is not in that reference. Its path is therefore a
+  setting, `DESK_DAFTRA_AUTHORIZE_URL`, which must stay on the account's own address. `docs/CONNECTORS.md`,
+  "Daftra".
+- **A file the product builds can go into a folder, and can name sources its caller read** (#64).
+  `create_workbook` and `create_report` take an optional `folder_id`; without it the file is at the top level,
+  as before. A new version never moves a file a person moved. `Files.create` and `Files.refresh` also take
+  `evidence`: figures are then traced against results the caller read itself instead of against a conversation,
+  and a file built that way and refreshed without new results shows its typed figures as having no source.
+  `docs/FILES.md`.
+- **Hooks an edition uses to change the Files page without patching it** (#65). `ui/src/lib/edition.ts`:
+  `extendEdition` registers, once at start, the name of a rail entry in a given workspace and a component drawn
+  above the folders. This repository registers nothing, so every page renders as before.
+
+### Changed
+
+- **English until a person chooses another language** (#67). The app and the website started in the browser's
+  language, so a browser set to Arabic got an Arabic interface nobody had asked for, and the website wrote that
+  guess into storage where it then looked like a choice. Both now start in English. The app keeps a language
+  chosen in its menu or saved on the account; the website keeps one chosen with its switch, and `?lang=ar` asks
+  for Arabic. An English interface also no longer writes months and digits in the browser's language on the
+  close, statements, overview, oversight, ledger and workflow pages. `docs/LANGUAGES.md`.
 
 ### Fixed
 
@@ -98,6 +125,24 @@ migrations are applied automatically on start-up and are never rewritten once re
   that refuses the field (a 422, or a 400 that names the field or speaks of an unknown one) is tried once more
   without it and not asked again while the engine runs; any other 400 is a permanent error and is not retried. Answers
   given before this change keep their zero: the counts were never sent, so they cannot be restored.
+
+- **A client can no longer choose its own address, or lock another person out** (#66). Two findings from probing
+  a local Team Server with invented accounts. *The address.* The server took `X-Forwarded-For` from any sender,
+  and with that the first address in the header is the one the client writes: 40 sign-ins to 40 accounts from
+  one address were refused 10 times by the per-address limit with no header and 0 times when each carried a
+  forged one. The header is now read only from `DESK_TRUSTED_PROXIES` (loopback and private networks by
+  default), and the client is the last address that is not such a proxy. **If your proxy or CDN reaches the
+  server from a public address, name it in `DESK_TRUSTED_PROXIES`,** or every visitor will appear to come from
+  the proxy and share one limit. The reference Caddy setup overwrote the header and was not open. *The lock-out.*
+  Eight wrong passwords from anywhere refused the right password from the owner's own address for five minutes.
+  The tight limit (8) now counts one account from one address, the account has a ceiling of 40 over every
+  address, and the password step-up has its own counter. `docs/DEPLOYMENT.md`.
+- **Arabic finance terms and spelling in the interface** (contributed by abdallahabdelkeremtmst565-hub in #68,
+  for issue #16): sixteen strings, among them the days-outstanding KPIs and the wording for accruals.
+- **The server image no longer fails to build on the day a dependency is released** (#70). lxml is asked for by
+  python-docx with no upper bound, so every build took the newest; on 27 Nov 2026 lxml 6.2.0 was out before its
+  arm64 wheel, pip fell back to compiling it, and the arm64 image job failed. lxml is now pinned, and the image
+  installs from wheels only, so a missing wheel stops the build at once and names the package.
 
 ## 1.5.0 — 2026-11-24
 
