@@ -7,6 +7,19 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **A workflow can repeat steps over a list, and run steps at the same time.** A workflow was one line of steps,
+  each run once, so doing the same thing for every overdue invoice meant one step per invoice, written by hand
+  for a list nobody knows in advance. Two steps are new, and both own the steps right after them. **Repeat**
+  (`loop`) runs them once for each item of a list — a tool's rows, an event's data, or a JSON list the assistant
+  wrote — with the item as `{{loop.item}}`. **At the same time** (`parallel`) runs tool, file and notify steps
+  together instead of one after another. Neither is a way round an approval: a tool that writes inside a loop
+  waits for a person at every item, and one that needs an approval is refused beside other steps. A loop keeps
+  its place in the run's row, so a run that waits inside one — or an engine that is stopped and started again —
+  carries on with the next item. One loop runs at most 1,000 steps (items × the steps inside it), because a
+  run's log and context are rewritten at every step: 1,000 steps of plain arithmetic cost 4.0 to 7.8 seconds of
+  the engine's own bookkeeping on two cores (28 Nov 2026). A block cannot hold another block. In the run's
+  timeline a step inside a loop says how many items it ran for. In English, Arabic, Spanish and French.
+  `docs/WORKFLOWS.md`, "Blocks".
 - **One way into file storage, with a gate in front of it.** The engine kept customers' files from five places,
   each writing to storage itself. Anything that had to be checked before a file is kept (a storage allowance, in
   an edition with plans) had to be remembered in each of them, and a new one could appear beside the ones
