@@ -30,6 +30,7 @@ export function stepProblem(step: any): string | null {
   if (step.type === "approval" && !String(step.message || "").trim()) return tr("Write what the approver is asked to check.");
   if (step.type === "notify" && !String(step.message || "").trim()) return tr("Write the message to send.");
   if (step.type === "condition" && !String(step.left || "").trim()) return tr("Say which value to check.");
+  if (step.type === "loop" && !String(step.over || "").trim()) return tr("Say which list to repeat over.");
   if (step.type === "file" && !String(step.file_id || "").trim()) return tr("Choose the file.");
   if (step.type === "file" && step.action === "edit" && !(step.edits || []).length) return tr("Add the edits to make.");
   return null;
@@ -161,6 +162,8 @@ function WorkflowDetail({ id }: { id: string }): ReactNode {
       approval: { name: "Approval", message: "" }, condition: { name: "Check", left: "", op: "gt", right: "", on_false: "stop" },
       notify: { name: "Notify", channels: ["in_app"], recipients: "me", message: "" },
       file: { name: "Update a file", action: "refresh", file_id: "", edits: [], note: "" },
+      loop: { name: "Repeat", over: "", body: 1, max_items: 50 },
+      parallel: { name: "At the same time", body: 2 },
     };
     setDef({ ...def, steps: [...def.steps, { ...base, ...extra[type] }] });
   };
@@ -218,8 +221,10 @@ function WorkflowDetail({ id }: { id: string }): ReactNode {
           </ol>
           {editable && (
             <div className="row wrap"><span className="small muted">{tr("Add a step:")}</span>
-              {[["agent", "Assistant"], ["tool", "Tool"], ["file", "File"], ["approval", "Approval"], ["condition", "Condition"], ["notify", "Notify"]].map(([t, l]) => (
-                <button key={t} className="btn small" onClick={() => addStep(t)}>{tr(l)}</button>))}
+              {[["agent", tr("Assistant")], ["tool", tr("Tool")], ["file", tr("File")], ["approval", tr("Approval")],
+                ["condition", tr("Condition")], ["notify", tr("Notify")], ["loop", tr("Repeat")],
+                ["parallel", tr("At the same time")]].map(([t, l]) => (
+                <button key={t} className="btn small" onClick={() => addStep(t)}>{l}</button>))}
             </div>
           )}
         </div>
@@ -327,7 +332,8 @@ function StepEditor({ step, onChange, disabled, tools, skills, files, refs }: { 
   const [argsText, setArgsText] = useState(JSON.stringify(step.arguments || {}, null, 2));
   const [argsError, setArgsError] = useState<string | null>(null);
   const tool = tools.find((t) => t.name === step.tool);
-  const label: Record<string, string> = { agent: tr("Assistant"), tool: tr("Tool"), approval: tr("Approval"), condition: tr("Condition"), notify: tr("Notify"), file: tr("File") };
+  const label: Record<string, string> = { agent: tr("Assistant"), tool: tr("Tool"), approval: tr("Approval"), condition: tr("Condition"), notify: tr("Notify"), file: tr("File"),
+    loop: tr("Repeat"), parallel: tr("At the same time") };
   const [editsText, setEditsText] = useState(JSON.stringify(step.edits || [], null, 2));
   const chosen = files.find((f) => f.id === step.file_id);
   const own = chosen && String(chosen.kind).startsWith("user_");
@@ -388,6 +394,31 @@ function StepEditor({ step, onChange, disabled, tools, skills, files, refs }: { 
             </select>
           </Field>
         </div>
+      )}
+      {step.type === "loop" && (
+        <>
+          <div className="grid3">
+            <Field label={tr("List to repeat over")}><input className="input" value={step.over} disabled={disabled}
+              placeholder="{{steps.step1.data.rows}}" onChange={(e) => set({ over: e.target.value })} /></Field>
+            <Field label={tr("Steps that repeat")}><input className="input" type="number" min={1} max={20}
+              value={step.body} disabled={disabled}
+              onChange={(e) => set({ body: Math.max(1, Number(e.target.value) || 1) })} /></Field>
+            <Field label={tr("At most this many items")}><input className="input" type="number" min={1} max={500}
+              value={step.max_items} disabled={disabled}
+              onChange={(e) => set({ max_items: Math.max(1, Number(e.target.value) || 1) })} /></Field>
+          </div>
+          <p className="xs muted">{tr("The steps right after this one run once per item. Inside them the item is {{loop.item}}.")}</p>
+        </>
+      )}
+      {step.type === "parallel" && (
+        <>
+          <div className="grid3">
+            <Field label={tr("Steps that run together")}><input className="input" type="number" min={2} max={10}
+              value={step.body} disabled={disabled}
+              onChange={(e) => set({ body: Math.max(2, Number(e.target.value) || 2) })} /></Field>
+          </div>
+          <p className="xs muted">{tr("Only tool, file and notify steps can run together, and not a tool that needs an approval.")}</p>
+        </>
       )}
       {step.type === "file" && (
         <>
@@ -491,7 +522,7 @@ function RunView({ runId, onClose }: { runId: string; onClose: () => void }): Re
             <div className="spread">
               <strong className="small">{s.name}</strong>
               <span className="xs muted">{tr(STATUS_WORD[s.status] || s.status)}{s.ms != null ? ` · ${fmtMs(s.ms)}` : ""}
-                {s.attempts > 1 ? ` · ${s.attempts} tries` : ""}</span>
+                {s.attempts > 1 ? ` · ${s.attempts} tries` : ""}{s.runs > 1 ? ` · ${tr("ran {0} times", { 0: s.runs })}` : ""}</span>
             </div>
             {s.error && <div className="xs neg">{s.error}</div>}
             {s.output && <details className="tl-out"><summary className="xs">{tr("Output")}</summary><div className="small" style={{ whiteSpace: "pre-wrap" }}>{s.output}</div></details>}

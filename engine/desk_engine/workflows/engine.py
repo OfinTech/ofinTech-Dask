@@ -4,6 +4,7 @@ approvals and resumes where it stopped (also after a restart)."""
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -116,8 +117,54 @@ class FileStep(StepBase):
     note: str = Field(default="", max_length=300)
 
 
-Step = Annotated[AgentStep | ToolStep | ApprovalStep | ConditionStep | NotifyStep | FileStep,
-                 Field(discriminator="type")]
+class LoopStep(StepBase):
+    """Repeat the steps that follow, once for each item of a list.
+
+    ``body`` says how many of the following steps belong to the loop; inside them the item is
+    ``{{loop.item}}`` (``{{loop.number}}`` is 1, 2, 3 …). The loop's own output is the number of items and,
+    per item, what each step inside it produced."""
+    type: Literal["loop"]
+    over: str = Field(default="", max_length=500, description="a list, e.g. {{steps.step1.data.rows}}")
+    body: int = Field(default=1, ge=1, le=20, description="how many of the following steps repeat")
+    max_items: int = Field(default=50, ge=1, le=500, description="a longer list is cut to this many items")
+
+
+class ParallelStep(StepBase):
+    """Run the steps that follow at the same time instead of one after another.
+
+    Only steps that neither pause nor branch may run this way (tool, file and notify), and a tool that needs an
+    approval is not one of them: an approval pauses the whole run, which is the opposite of running beside
+    something else."""
+    type: Literal["parallel"]
+    body: int = Field(default=2, ge=2, le=10, description="how many of the following steps run together")
+
+
+Step = Annotated[AgentStep | ToolStep | ApprovalStep | ConditionStep | NotifyStep | FileStep | LoopStep
+                 | ParallelStep, Field(discriminator="type")]
+
+BLOCKS = ("loop", "parallel")
+BESIDE = ("tool", "file", "notify")   # the step types a parallel block may hold
+LOOP_MAX_RUNS = 1000                  # items x steps inside: a run's log and context are rewritten at every step
+LOOP_RESULT_CHARS = 300               # of each step's output, kept per item in the loop's own result
+
+
+def loop_items(value: Any) -> tuple[list[Any], str | None]:
+    """The list a loop repeats over, and what is wrong with the value when it is not one. A list is taken as it
+    is; text that is a JSON list (what the assistant writes when asked for one) is read; nothing at all is an
+    empty list. Anything else is not guessed at: one pass over a whole object would look like success."""
+    if isinstance(value, list):
+        return value, None
+    if value in (None, "", {}):
+        return [], None
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list):
+            return parsed, None
+    kind = "text" if isinstance(value, str) else "an object" if isinstance(value, dict) else "a single value"
+    return [], f"what the loop repeats over is {kind}, not a list."
 
 
 def problems(definition: "WorkflowDef") -> list[dict[str, str]]:
@@ -139,6 +186,9 @@ def problems(definition: "WorkflowDef") -> list[dict[str, str]]:
             out.append({"field": f"{field}.file_id", "message": f"{label}: choose the file."})
         elif isinstance(s, FileStep) and s.action == "edit" and not s.edits:
             out.append({"field": f"{field}.edits", "message": f"{label}: add the edits to make."})
+        elif isinstance(s, LoopStep) and not s.over.strip():
+            out.append({"field": f"{field}.over", "message": f"{label}: say which list to repeat over, e.g. "
+                                                             "{{steps.step1.data.rows}}."})
         elif isinstance(s, ConditionStep) and not s.left.strip():
             out.append({"field": f"{field}.left", "message": f"{label}: say which value to check, e.g. "
                                                                "{{steps.step1.data.total}}."})
@@ -162,6 +212,33 @@ class WorkflowDef(BaseModel):
         ids = [s.id for s in steps]
         if len(ids) != len(set(ids)):
             raise ValueError("step ids must be unique")
+        return steps
+
+    @field_validator("steps")
+    @classmethod
+    def _blocks(cls, steps: list[Any]) -> list[Any]:
+        """A loop or a parallel block owns the steps right after it: they must exist, they may not be shared with
+        another block, and a block may not hold a block (one level, so one place to look when a run is read)."""
+        owner: dict[int, str] = {}
+        for i, s in enumerate(steps):
+            if s.type not in BLOCKS:
+                continue
+            if i in owner:
+                raise ValueError(f"step '{s.id}' is inside '{owner[i]}'; a loop or parallel block cannot hold another")
+            last = i + s.body
+            if last >= len(steps):
+                raise ValueError(f"step '{s.id}' takes the {s.body} step(s) after it, but only "
+                                 f"{len(steps) - i - 1} follow it")
+            for j in range(i + 1, last + 1):
+                owner[j] = s.id
+            if s.type == "loop" and s.max_items * s.body > LOOP_MAX_RUNS:
+                raise ValueError(f"'{s.id}' could run {s.max_items * s.body} steps ({s.max_items} items x {s.body} "
+                                 f"steps inside it); one loop runs at most {LOOP_MAX_RUNS}, so lower 'max_items'")
+            if s.type == "parallel":
+                wrong = [steps[j].id for j in range(i + 1, last + 1) if steps[j].type not in BESIDE]
+                if wrong:
+                    raise ValueError(f"'{s.id}' runs its steps at the same time, so they may only be tool, file or "
+                                     f"notify steps; {', '.join(wrong)} is not")
         return steps
 
 
@@ -333,8 +410,16 @@ class Workflows:
             self._finish(run, "failed", "The workflow's creator is no longer an active member of this workspace.")
             return
         index = run["step_index"]
-        while index < len(definition.steps):
+        while True:
+            # a loop's last step has just run: start the next item, or close the loop and carry on past it
+            moved = self._loop_edge(run, definition, context, index)
+            if moved != index:
+                index = moved
+                continue
+            if index >= len(definition.steps):
+                break
             step = definition.steps[index]
+            jump: int | None = None
             if step.type == "agent":
                 thread_id = new_id("t_")
                 ts = now()
@@ -410,10 +495,113 @@ class Workflows:
                     return {"output": message, "data": sent, "log": f"Notified: {', '.join(sent) or 'nobody'}"}
 
                 await self._attempt(run, step, context, send)
-            index += 1
+            elif step.type == "loop":
+                after = index + step.body + 1
+                items, wrong = loop_items(render(step.over, context))
+                if wrong and step.on_error == "fail":
+                    raise Invalid(f"Step '{step.name}': {wrong}")
+                if len(items) > step.max_items:
+                    self._log(run, step.id, f"{len(items)} items; only the first {step.max_items} are used.")
+                    items = items[: step.max_items]
+                if not items:
+                    context["steps"][step.id] = {"output": "0 items", "data": {"count": 0, "results": []}} | (
+                        {"error": wrong} if wrong else {})
+                    self._log(run, step.id, wrong or "Nothing to repeat over; the steps inside it are skipped.",
+                              "error" if wrong else "ok")
+                    jump = after
+                else:
+                    context["loop"] = {"id": step.id, "at": index, "after": after, "i": 0, "number": 1,
+                                       "item": items[0], "items": items, "count": len(items), "results": []}
+                    self._log(run, step.id, f"Item 1 of {len(items)}.")
+            elif step.type == "parallel":
+                body = definition.steps[index + 1: index + step.body + 1]
+                ctx = ToolContext(engine, workspace, owner, None, run_id, "workflow")
+                tools = await engine.tools.for_context(ctx)
+                self._log(run, step.id, f"Running {len(body)} steps at the same time.")
+                started = time.monotonic()
+
+                def beside(s: Any, ctx: ToolContext = ctx, tools: Any = tools) -> Any:
+                    return lambda: self._plain(workspace, wf, owner, s, context, ctx, tools)
+
+                outcomes = await asyncio.gather(*[self._attempt(run, s, context, beside(s)) for s in body],
+                                                return_exceptions=True)
+                ms = (time.monotonic() - started) * 1000
+                failures = [o for o in outcomes if isinstance(o, BaseException)]
+                ran = len(body) - len(failures)
+                context["steps"][step.id] = {"output": f"{ran} of {len(body)} finished",
+                                             "data": {"steps": [b.id for b in body], "failed": len(failures)}}
+                if failures:
+                    # a failure that is not one of ours (a bug, a cancelled task) is never continued past
+                    first = next((f for f in failures if not isinstance(f, AppError)), failures[0])
+                    context["steps"][step.id]["error"] = getattr(first, "message", None) or type(first).__name__
+                    if step.on_error == "fail" or not isinstance(first, AppError):
+                        # what the steps that did finish produced is kept, so the run can be read after it stops
+                        engine.db.execute("UPDATE workflow_runs SET context = ? WHERE id = ?",
+                                          (dumps(context), run_id))
+                        self._log(run, step.id, f"{ran} of {len(body)} finished.", "error", ms)
+                        raise first
+                    self._log(run, step.id, f"{ran} of {len(body)} finished; continuing.", "error", ms)
+                else:
+                    self._log(run, step.id, f"{ran} of {len(body)} finished.", "ok", ms)
+                jump = index + step.body + 1
+            index = jump if jump is not None else index + 1
             engine.db.execute("UPDATE workflow_runs SET step_index = ?, context = ? WHERE id = ?",
                               (index, dumps(context), run_id))
         self._finish(run, "done")
+
+    def _loop_edge(self, run: dict[str, Any], definition: "WorkflowDef", context: dict[str, Any],
+                   index: int) -> int:
+        """Where to go when the step at ``index`` is the one just past an open loop's body: back to the first step
+        inside it for the next item, or on past the loop once every item has been through. Anything else is left
+        where it is. The run's row is written here, so a loop that closes on the workflow's last step still has
+        its result stored."""
+        state = context.get("loop")
+        if not isinstance(state, dict) or index < state["after"]:
+            return index
+        step = definition.steps[state["at"]] if state["at"] < len(definition.steps) else None
+        if step is None or step.type != "loop" or step.id != state.get("id") or \
+                state["at"] + step.body + 1 != state["after"]:
+            # the run paused inside a loop (an approval, the assistant) and the workflow was edited meanwhile
+            raise Invalid("The workflow's steps were changed while this run was inside a loop, so it cannot go on.")
+        inside = [definition.steps[j].id for j in range(state["at"] + 1, state["after"])]
+        state["results"].append({sid: str(context["steps"].get(sid, {}).get("output", ""))[:LOOP_RESULT_CHARS]
+                                 for sid in inside})
+        state["i"] += 1
+        state["number"] = state["i"] + 1
+        if state["i"] < len(state["items"]):
+            state["item"] = state["items"][state["i"]]
+            for sid in inside:          # a step skipped for this item must not show what it produced for the last
+                context["steps"].pop(sid, None)
+            self._log(run, step.id, f"Item {state['number']} of {state['count']}.")
+            index = state["at"] + 1
+        else:
+            context["steps"][step.id] = {"output": f"{state['count']} items",
+                                         "data": {"count": state["count"], "results": state["results"]}}
+            self._log(run, step.id, f"Finished {state['count']} items.", "ok")
+            context.pop("loop", None)
+        self.engine.db.execute("UPDATE workflow_runs SET step_index = ?, context = ? WHERE id = ?",
+                               (index, dumps(context), run["id"]))
+        return index
+
+    async def _plain(self, workspace: dict[str, Any], wf: dict[str, Any], owner: str, step: Any,
+                     context: dict[str, Any], ctx: ToolContext, tools: dict[str, Any]) -> dict[str, Any]:
+        """One step that neither pauses nor branches, so it can run beside others: tool, file or notify."""
+        if step.type == "tool":
+            tool = tools.get(step.tool)
+            if tool is None:
+                raise Invalid(f"Tool '{step.tool}' is not available (is the connection still set up?).")
+            if tool.needs_approval():
+                raise Invalid(f"Step '{step.name}': '{step.tool}' needs an approval, and an approval stops the whole "
+                              "run, so it cannot run beside other steps.")
+            out = await tool.run(ctx, render(step.arguments, context))
+            if out.text.startswith("Error:"):
+                raise Invalid(f"Step '{step.name}': {out.text}")
+            return {"output": out.text, "data": out.data}
+        if step.type == "file":
+            return await self._file_step(workspace, owner, step, context)
+        message = str(render(step.message, context))
+        sent = await self._notify(workspace, wf, owner, step, message)
+        return {"output": message, "data": sent, "log": f"Notified: {', '.join(sent) or 'nobody'}"}
 
     async def _attempt(self, run: dict[str, Any], step: Any, context: dict[str, Any], fn: Any) -> None:
         """Run one step with its retry policy; record the output and how long it took."""
@@ -658,7 +846,10 @@ def timeline(definition: dict[str, Any], run: dict[str, Any]) -> list[dict[str, 
     log_items = run["log"] if isinstance(run["log"], list) else loads(run["log"], [])
     outputs = (run["context"] if isinstance(run["context"], dict) else loads(run["context"], {})).get("steps", {})
     rows = []
-    for i, step in enumerate(definition.get("steps", [])):
+    all_steps = definition.get("steps", [])
+    looped = {all_steps[j].get("id") for i, st in enumerate(all_steps) if st.get("type") == "loop"
+              for j in range(i + 1, min(i + 1 + int(st.get("body") or 0), len(all_steps)))}
+    for i, step in enumerate(all_steps):
         entries = [e for e in log_items if e.get("step") == step.get("id")]
         status = "pending"
         if entries:
@@ -675,9 +866,20 @@ def timeline(definition: dict[str, Any], run: dict[str, Any]) -> list[dict[str, 
         ms = sum(e.get("ms", 0) for e in entries if "ms" in e) or (
             round((finished - started) * 1000) if started and finished and finished > started else None)
         out = outputs.get(step.get("id"), {})
+        tries = [e for e in entries if e["status"] in {"retry", "ok", "error"}]
+        runs = None
+        if step.get("id") in looped:
+            # once per item is not a retry: count the passes, and the tries of the last pass only
+            runs = sum(1 for e in tries if e["status"] != "retry") or None
+            last_pass: list[dict[str, Any]] = []
+            for e in reversed(tries):
+                if last_pass and e["status"] != "retry":
+                    break
+                last_pass.append(e)
+            tries = last_pass
         rows.append({"id": step.get("id"), "name": step.get("name") or step.get("id"), "type": step.get("type"),
                      "status": status, "started_at": started, "finished_at": finished, "ms": ms,
-                     "attempts": sum(1 for e in entries if e["status"] in {"retry", "ok", "error"}) or None,
+                     "attempts": len(tries) or None, "runs": runs,
                      "output": str(out.get("output", ""))[:1500] if out else "", "error": out.get("error"),
                      "thread_id": out.get("thread_id"), "data": out.get("data") if isinstance(out.get("data"), dict) else None})
     return rows

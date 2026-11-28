@@ -45,9 +45,53 @@ Content-Type: application/json
 | `approval` | Waits for an editor/admin/owner; rejecting ends the run | — |
 | `condition` | Compares a value (`gt, gte, lt, lte, eq, ne, contains, empty, not_empty`); stops or skips the next step when false | `true/false` |
 | `notify` | Notifies workspace members (me, admins, editors, everyone) in the app, by e-mail (via connected Gmail), Telegram or WhatsApp | — |
+| `loop` | Repeats the steps after it, once for each item of a list | `{{steps.<id>.data.count}}`, `.results` |
+| `parallel` | Runs the steps after it at the same time | `{{steps.<id>.data.steps}}`, `.failed` |
 
 Notifications reach **workspace members only**. Messages to outside parties go through tool steps, which need
 approval.
+
+### Blocks: `loop` and `parallel`
+
+Both own the steps right after them: `body` says how many. A block cannot hold another block, so there is one
+level and one place to look when a run is read.
+
+**`loop`** takes `over` — a template that resolves to a list, such as `{{steps.find.data.invoices}}` — and runs
+its steps once per item. Inside them the item is `{{loop.item}}` (`{{loop.item.ref}}` for a field of it,
+`{{loop.item.0}}` for the first value of a row), `{{loop.number}}` counts from 1 and `{{loop.count}}` is how many
+there are.
+
+- **What counts as a list.** A list is taken as it is. Text that is a JSON list — what the assistant writes when
+  a step asks it for one — is read. Nothing at all is an empty list, and the steps inside are skipped. Anything
+  else (other text, an object, a single number) is not guessed at: the step fails and says what it was given, or
+  is passed over when its `on_error` is `continue`.
+- **How much.** A list longer than `max_items` (50 by default, 500 at most) is cut to that length and the run
+  says so. One loop runs at most 1,000 steps (`max_items` × the steps inside it); a workflow that asks for more
+  is refused when it is saved. The limit is there because a run's log and context are rewritten at every step:
+  1,000 steps of plain arithmetic cost 4.0 seconds of the engine's own bookkeeping as 200 items × 5 steps and 7.8
+  as 500 items × 2, and left 123 to 148 KB of log and 60 to 78 KB of context (measured 28 Nov 2026 on two cores,
+  `calc_sales_tax` as the step; `test_workflow_blocks.py` holds the sizes).
+- **What it leaves.** `{{steps.<loop>.data.count}}` and `{{steps.<loop>.data.results}}`: per item, the first 300
+  characters of what each step inside produced. A step that was skipped for an item shows nothing for it. After
+  the loop, `{{steps.<inner>.output}}` holds what that step produced for the last item.
+- **Pauses.** An approval or an assistant step inside a loop runs once per item, and so does a tool that needs an
+  approval: a loop is not a way round one, each item waits for a person, and a rejection ends the run at that
+  item. An assistant step opens one conversation per item, with the model's cost each time. The loop's place is
+  stored in the run's row beside its step index, so the run picks up the next item when it continues — after an
+  approval, and after the engine was stopped and started again. If the workflow's steps are edited while a run
+  waits inside a loop, that run stops and says why.
+- A `condition` inside a loop that is set to *stop* stops the whole run, as it does anywhere else.
+
+In the run's timeline a step inside a loop says how many items it ran for; that is not the number of tries.
+
+**`parallel`** runs its steps together instead of one after another, which is for several slow calls that do not
+depend on each other. Only `tool`, `file` and `notify` steps may run this way: a workflow that puts anything else
+in the block is refused when it is saved. A tool that needs an approval fails there when the run reaches it,
+because an approval stops the whole run, which is the opposite of running beside something else; no approval is
+asked for. Each step keeps its own retries and its own `on_error`. The block fails when one of its steps fails
+and that step is set to stop — unless the block's own `on_error` is `continue`, in which case
+`{{steps.<block>.error}}` holds the reason — and what the other steps produced is kept either way. If the engine
+is stopped in the middle of a block, the block runs again from its start.
 
 ### When a step fails
 
@@ -65,7 +109,8 @@ stays available underneath.
 ## Templating
 
 `{{trigger.text}}`, `{{trigger.data.<field>}}`, `{{steps.<id>.output}}`, `{{steps.<id>.data.<field>}}`,
-`{{today}}`, `{{workspace.name}}`, `{{workspace.currency}}`. These are plain lookups: there are no expressions or
+`{{today}}`, `{{workspace.name}}`, `{{workspace.currency}}`, and inside a loop `{{loop.item}}`,
+`{{loop.number}}`, `{{loop.count}}`. These are plain lookups: there are no expressions or
 code. A value that is exactly one variable keeps its type, for example a number in tool arguments.
 
 ## Templates
