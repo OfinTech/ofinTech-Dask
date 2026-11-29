@@ -7,6 +7,17 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Oracle OCI Generative AI, asked directly.** A model imported into OCI and served on a dedicated endpoint
+  could only be reached through a proxy that signs requests, because OCI does not take an API key the way the
+  other providers do: on 29 Nov 2026 an OCI Generative AI API key sent as a bearer token was answered 404 by a
+  dedicated endpoint in me-riyadh-1, even with an IAM policy naming it, while a signed request was answered. The
+  new provider signs each request with the user's OCI API signing key (HTTP Signature, rsa-sha256, as the OCI
+  SDKs do) and speaks OCI's `GENERIC` chat format, tool calls both ways. An endpoint OCID is asked as a
+  dedicated endpoint, anything else as an on-demand model. Thinking is off by default (`reasoningEffort: NONE`):
+  on the same day a 150-token answer from an imported model spent 125 of them on reasoning. A model that refuses
+  the setting is asked once more without it. The private key is stored encrypted and never shown again; the
+  OCIDs and fingerprint are checked when they are entered, and so is the key. Answers arrive whole, not word by
+  word. In English, Arabic, Spanish and French. `docs/OCI.md`.
 - **A workflow can repeat steps over a list, and run steps at the same time.** A workflow was one line of steps,
   each run once, so doing the same thing for every overdue invoice meant one step per invoice, written by hand
   for a list nobody knows in advance. Two steps are new, and both own the steps right after them. **Repeat**

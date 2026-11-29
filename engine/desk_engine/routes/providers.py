@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -43,12 +44,60 @@ async def list_providers(ctx: Ctx) -> dict[str, Any]:
             "utility_model": ctx.workspace.get("utility_model")}
 
 
+class OCIIn(BaseModel):
+    """OCI request signing: the API signing key and the OCIDs it belongs to (Profile → API keys in the console)."""
+    tenancy: str | None = Field(default=None, max_length=200)
+    user: str | None = Field(default=None, max_length=200)
+    fingerprint: str | None = Field(default=None, max_length=100)
+    compartment_id: str | None = Field(default=None, max_length=200)
+    private_key: str | None = Field(default=None, max_length=10000)
+    passphrase: str | None = Field(default=None, max_length=500)
+    reasoning_effort: str | None = Field(default=None, max_length=10)
+
+
+_OCI_CHECKS = {
+    "tenancy": (re.compile(r"^ocid1\.tenancy\.[a-z0-9._-]+$"), "the tenancy OCID (ocid1.tenancy...)"),
+    "user": (re.compile(r"^ocid1\.user\.[a-z0-9._-]+$"), "the user OCID (ocid1.user...)"),
+    "fingerprint": (re.compile(r"^([0-9a-f]{2}:){15}[0-9a-f]{2}$"), "the key's fingerprint (16 pairs, aa:bb:...)"),
+    "compartment_id": (re.compile(r"^ocid1\.(compartment|tenancy)\.[a-z0-9._-]+$"),
+                       "the compartment OCID (ocid1.compartment...)"),
+}
+
+
+def _oci_options(b: OCIIn, current: dict[str, Any], *, partial: bool) -> dict[str, Any]:
+    out = dict(current)
+    for field, (pattern, what) in _OCI_CHECKS.items():
+        value = (getattr(b, field) or "").strip().lower() if field == "fingerprint" else (getattr(b, field) or "").strip()
+        if not value:
+            if not partial or not out.get(field):
+                raise Invalid(f"Enter {what}.", code="bad_oci_field")
+            continue
+        if not pattern.match(value):
+            raise Invalid(f"This is not {what}.", code="bad_oci_field")
+        out[field] = value
+    if b.reasoning_effort is not None:
+        from ..llm.oci import REASONING_EFFORTS
+        effort = b.reasoning_effort.strip().upper()
+        if effort and effort not in REASONING_EFFORTS:
+            raise Invalid(f"Reasoning effort is one of {', '.join(REASONING_EFFORTS)}, or empty to leave it to the model.")
+        out["reasoning_effort"] = effort
+    return out
+
+
+def _oci_secret(b: OCIIn) -> dict[str, str]:
+    from ..llm.oci import load_private_key
+    pem = (b.private_key or "").strip()
+    load_private_key(pem, b.passphrase or None)     # refused now, not at the first question
+    return {"private_key": pem, **({"passphrase": b.passphrase} if b.passphrase else {})}
+
+
 class ProviderIn(BaseModel):
     kind: str
     label: str | None = Field(default=None, max_length=80)
     base_url: str | None = Field(default=None, max_length=500)
     api_key: str | None = Field(default=None, max_length=2000)
     models: list[str] = Field(default_factory=list, max_length=200)
+    oci: OCIIn | None = None
 
 
 def _check_url(ctx: Ctx, kind_key: str, url: str) -> str:
@@ -87,13 +136,22 @@ async def add_provider(ctx: Ctx) -> dict[str, Any]:
         raise Invalid(f"{kind.label} needs an API key.", code="no_api_key")
     pid = new_id("llm_")
     secret_id = None
-    if b.api_key and b.api_key.strip():
-        secret_id = ctx.engine.secrets.put("llm", {"api_key": b.api_key.strip()}, workspace_id=ctx.ws_id,
-                                           secret_id=f"sec_{pid}")
+    options: dict[str, Any] = {}
+    secret: dict[str, str] | None = None
+    if kind.protocol == "oci":
+        if b.oci is None or not (b.oci.private_key or "").strip():
+            raise Invalid("Oracle OCI needs the API signing key (the private key's PEM) and its OCIDs.",
+                          code="no_api_key")
+        options = _oci_options(b.oci, {}, partial=False)
+        secret = _oci_secret(b.oci)
+    elif b.api_key and b.api_key.strip():
+        secret = {"api_key": b.api_key.strip()}
+    if secret:
+        secret_id = ctx.engine.secrets.put("llm", secret, workspace_id=ctx.ws_id, secret_id=f"sec_{pid}")
     models = [m.strip() for m in b.models if m.strip()]
     ctx.engine.db.insert("llm_providers", {"id": pid, "workspace_id": ctx.ws_id, "kind": b.kind,
                                            "label": (b.label or kind.label).strip(), "base_url": url,
-                                           "secret_id": secret_id, "models": dumps(models), "options": "{}",
+                                           "secret_id": secret_id, "models": dumps(models), "options": dumps(options),
                                            "created_at": now()})
     warning = None
     try:
@@ -111,6 +169,7 @@ class ProviderPatch(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     models: list[str] | None = None
+    oci: OCIIn | None = None
 
 
 @router.patch("/api/w/{ws}/providers/{pid}", role="admin", body=ProviderPatch)
@@ -125,7 +184,13 @@ async def patch_provider(ctx: Ctx) -> dict[str, Any]:
         values["base_url"] = _check_url(ctx, row["kind"], b.base_url)
     if b.models is not None:
         values["models"] = dumps([m.strip() for m in b.models if m.strip()][:500])
-    if b.api_key:
+    if get_kind(row["kind"]).protocol == "oci":
+        if b.oci is not None:
+            values["options"] = dumps(_oci_options(b.oci, loads(row["options"], {}), partial=True))
+            if (b.oci.private_key or "").strip():
+                values["secret_id"] = ctx.engine.secrets.put("llm", _oci_secret(b.oci), workspace_id=ctx.ws_id,
+                                                             secret_id=row["secret_id"] or f"sec_{pid}")
+    elif b.api_key:
         values["secret_id"] = ctx.engine.secrets.put("llm", {"api_key": b.api_key.strip()}, workspace_id=ctx.ws_id,
                                                      secret_id=row["secret_id"] or f"sec_{pid}")
     if values:

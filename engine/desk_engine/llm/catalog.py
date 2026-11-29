@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 class ProviderKind:
     kind: str
     label: str
-    protocol: str  # "openai" (chat completions) or "anthropic" (messages)
+    protocol: str  # "openai" (chat completions), "anthropic" (messages) or "oci" (OCI Generative AI, signed)
     base_url: str
     needs_key: bool = True
     editable_url: bool = False
@@ -48,6 +48,9 @@ CATALOG: dict[str, ProviderKind] = {
         ProviderKind("azure_openai", "Azure OpenAI", "openai", "https://YOUR-RESOURCE.openai.azure.com/openai/v1",
                      editable_url=True, auth_header="api-key",
                      docs="https://learn.microsoft.com/azure/ai-foundry/openai/"),
+        ProviderKind("oci", "Oracle OCI Generative AI", "oci",
+                     "https://inference.generativeai.me-riyadh-1.oci.oraclecloud.com", needs_key=False,
+                     editable_url=True, docs="https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm"),
         ProviderKind("ollama", "Ollama (local)", "openai", "http://localhost:11434/v1", needs_key=False,
                      editable_url=True, local=True, docs="https://ollama.com"),
         ProviderKind("lmstudio", "LM Studio (local)", "openai", "http://localhost:1234/v1", needs_key=False,

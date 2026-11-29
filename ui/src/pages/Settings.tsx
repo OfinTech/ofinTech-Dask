@@ -172,13 +172,18 @@ function ProviderForm({ catalog, existing, onClose, onSaved }: { catalog: any[];
   const [kind, setKind] = useState(existing?.kind || "openai");
   const k = catalog.find((c) => c.kind === kind);
   const [f, setF] = useState({ label: existing?.label || "", base_url: existing?.base_url || "", api_key: "", models: (existing?.models || []).join("\n") });
+  const o = existing?.options || {};
+  const [oci, setOci] = useState({ tenancy: o.tenancy || "", user: o.user || "", fingerprint: o.fingerprint || "", compartment_id: o.compartment_id || "",
+    private_key: "", passphrase: "", reasoning_effort: o.reasoning_effort ?? "NONE" });
+  const isOci = (existing?.kind || kind) === "oci";
   const { busy, run } = useAction();
   const [warning, setWarning] = useState<string | null>(null);
   async function save() {
     const models = f.models.split(/[\n,]/).map((m: string) => m.trim()).filter(Boolean);
+    const ociBody = isOci ? { oci: { ...oci, private_key: oci.private_key || undefined, passphrase: oci.passphrase || undefined } } : {};
     const r: any = await run(() => existing
-      ? patch(wsPath(ws, `/providers/${existing.id}`), { label: f.label || undefined, base_url: f.base_url || undefined, api_key: f.api_key || undefined, models })
-      : post(wsPath(ws, "/providers"), { kind, label: f.label || undefined, base_url: f.base_url || undefined, api_key: f.api_key || undefined, models }), tr("Saved"));
+      ? patch(wsPath(ws, `/providers/${existing.id}`), { label: f.label || undefined, base_url: f.base_url || undefined, api_key: f.api_key || undefined, models, ...ociBody })
+      : post(wsPath(ws, "/providers"), { kind, label: f.label || undefined, base_url: f.base_url || undefined, api_key: f.api_key || undefined, models, ...ociBody }), tr("Saved"));
     if (r?.warning) { setWarning(r.warning); return; }
     if (r) onSaved();
   }
@@ -192,10 +197,25 @@ function ProviderForm({ catalog, existing, onClose, onSaved }: { catalog: any[];
         <Field label={tr("Display name")}><input className="input" placeholder={k?.label} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></Field>
         {(k?.editable_url || existing) && <Field label={tr("Base URL")} hint={k?.kind === "openai_compatible" ? tr("The /v1 address of your server, e.g. https://llm.example.com/v1") : undefined}>
           <input className="input" placeholder={k?.base_url} value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} /></Field>}
-        {(k?.needs_key || kind === "openai_compatible" || existing) && <Field label={tr("API key")} hint={<>{existing?.has_key ? tr("Leave empty to keep the stored key. ") : ""}
+        {isOci && <>
+          <div className="notice small">{tr("Desk signs each request with an OCI API signing key. In the OCI console: your profile → API keys → Add API key; the configuration it shows has the tenancy, user and fingerprint.")}{" "}
+            <a href={k?.docs || "https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm"} onClick={(e) => { e.preventDefault(); openExternal(k?.docs || "https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm"); }}>{tr("How to make a key")}</a></div>
+          <Field label={tr("Tenancy OCID")}><input className="input code-input" placeholder="ocid1.tenancy.oc1.." value={oci.tenancy} onChange={(e) => setOci({ ...oci, tenancy: e.target.value })} /></Field>
+          <Field label={tr("User OCID")}><input className="input code-input" placeholder="ocid1.user.oc1.." value={oci.user} onChange={(e) => setOci({ ...oci, user: e.target.value })} /></Field>
+          <Field label={tr("Key fingerprint")}><input className="input code-input" placeholder="aa:bb:cc:…" value={oci.fingerprint} onChange={(e) => setOci({ ...oci, fingerprint: e.target.value })} /></Field>
+          <Field label={tr("Compartment OCID")} hint={tr("The compartment that holds the model or endpoint.")}><input className="input code-input" placeholder="ocid1.compartment.oc1.." value={oci.compartment_id} onChange={(e) => setOci({ ...oci, compartment_id: e.target.value })} /></Field>
+          <Field label={tr("Private key (PEM)")} hint={existing?.has_key ? tr("Leave empty to keep the stored key.") : tr("The whole file, from -----BEGIN to -----END. It is stored encrypted and never shown again.")}>
+            <textarea className="textarea code-input" autoComplete="off" spellCheck={false} value={oci.private_key} onChange={(e) => setOci({ ...oci, private_key: e.target.value })} /></Field>
+          <Field label={tr("Key passphrase (optional)")}><input className="input" type="password" autoComplete="off" value={oci.passphrase} onChange={(e) => setOci({ ...oci, passphrase: e.target.value })} /></Field>
+          <Field label={tr("Reasoning")} hint={tr("Off answers faster and spends no tokens on thinking. Leave it to the model if the model refuses the setting.")}>
+            <select className="select" value={oci.reasoning_effort} onChange={(e) => setOci({ ...oci, reasoning_effort: e.target.value })}>
+              <option value="NONE">{tr("Off")}</option><option value="LOW">{tr("Low")}</option><option value="MEDIUM">{tr("Medium")}</option>
+              <option value="HIGH">{tr("High")}</option><option value="">{tr("Leave it to the model")}</option></select></Field>
+        </>}
+        {!isOci && (k?.needs_key || kind === "openai_compatible" || existing) && <Field label={tr("API key")} hint={<>{existing?.has_key ? tr("Leave empty to keep the stored key. ") : ""}
           {k?.docs?.startsWith("http") && <a href={k.docs} onClick={(e) => { e.preventDefault(); openExternal(k.docs); }}>{tr("Get a key")}</a>}</>}>
           <input className="input" type="password" autoComplete="off" value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value })} /></Field>}
-        <Field label={tr("Models (optional)")} hint={tr("One per line. Leave empty to load the provider's list automatically.")}>
+        <Field label={isOci ? tr("Endpoints or models") : tr("Models (optional)")} hint={isOci ? tr("One per line: a dedicated endpoint's OCID (ocid1.generativeaiendpoint…) or an on-demand model id.") : tr("One per line. Leave empty to load the provider's list automatically.")}>
           <textarea className="textarea code-input" value={f.models} onChange={(e) => setF({ ...f, models: e.target.value })} /></Field>
         {warning && <div className="notice warn small">{warning}</div>}
       </div>
