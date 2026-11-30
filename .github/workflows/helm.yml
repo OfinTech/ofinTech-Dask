@@ -18,7 +18,7 @@ jobs:
       CHART: deploy/helm/ofintech-desk
     steps:
       - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with: { version: v3.19.0 }
       - name: helm lint
         run: helm lint --strict "$CHART" --set publicUrl=https://desk.example.com
