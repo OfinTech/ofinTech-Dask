@@ -130,6 +130,7 @@ function Statements({ month, which }: { month: string | null; which: string }): 
               <tr className="pl-total"><td>{tr("Total assets")}</td>{s.balance_sheet.totals.total_assets.map((v: number, i: number) => <Money key={i} v={v} cur={cur} />)}</tr>
               <tr className="pl-total"><td>{tr("Total liabilities")}</td>{s.balance_sheet.totals.total_liabilities.map((v: number, i: number) => <Money key={i} v={v} cur={cur} />)}</tr>
               <tr className="pl-total"><td>{tr("Equity (assets less liabilities)")}</td>{s.balance_sheet.totals.equity.map((v: number, i: number) => <Money key={i} v={v} cur={cur} />)}</tr>
+              <tr className="pl-total"><td>{tr("Total liabilities and equity")}</td>{s.balance_sheet.totals.total_liabilities_equity.map((v: number, i: number) => <Money key={i} v={v} cur={cur} />)}</tr>
               <tr><td className="muted">{tr("Working capital")}</td>{s.balance_sheet.totals.working_capital.map((v: number, i: number) => <Money key={i} v={v} cur={cur} muted />)}</tr>
               <tr><td className="muted">{tr("Net debt")}</td>{s.balance_sheet.totals.net_debt.map((v: number, i: number) => <Money key={i} v={v} cur={cur} muted />)}</tr>
             </tbody>

@@ -1500,7 +1500,6 @@ const d: Record<string, string> = {
   "Days to collect a sale": "Jours pour encaisser une vente",
   "Decisions": "Décisions",
   "Depreciation": "Amortissements",
-  "Everything the business spent to earn that revenue, including payroll, depreciation, interest and tax.": "Tout ce que l'entreprise a dépensé pour réaliser ce chiffre d'affaires, y compris salaires, amortissements, intérêts et impôts.",
   "Excel import": "Import Excel",
   "Executive": "Direction",
   "Executive overview": "Vue d'ensemble pour la direction",
@@ -1956,5 +1955,8 @@ const d: Record<string, string> = {
   "Leave it to the model": "Laisser au modèle",
   "Endpoints or models": "Points de terminaison ou modèles",
   "One per line: a dedicated endpoint's OCID (ocid1.generativeaiendpoint…) or an on-demand model id.": "Un par ligne : l’OCID d’un point de terminaison dédié (ocid1.generativeaiendpoint…) ou l’identifiant d’un modèle à la demande.",
+  "Total expenses (incl. cost of sales)": "Charges totales (coût des ventes compris)",
+  "Everything the business spent to earn that revenue: cost of sales, payroll, depreciation, interest and tax.": "Tout ce que l'entreprise a dépensé pour réaliser ce revenu : coût des ventes, salaires, amortissements, intérêts et impôts.",
+  "Total liabilities and equity": "Total passif et capitaux propres",
 };
 export default d;

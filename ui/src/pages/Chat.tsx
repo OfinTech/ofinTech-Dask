@@ -288,7 +288,7 @@ function MessageView({ m }: { m: Message }): ReactNode {
             <li key={a.id}><a className="attach-chip" href={`#/documents/${a.id}`}><Icon name="clip" size={14} /><span>{a.name}</span>
               {a.status === "failed" && <span className="xs neg">{tr("not readable")}</span>}</a></li>))}</ul>
         )}
-        {shown && <div className="bubble">{shown}</div>}
+        {shown && <div className="bubble" dir="auto">{shown}</div>}
       </div>
     );
   }
@@ -317,7 +317,7 @@ function MessageView({ m }: { m: Message }): ReactNode {
   return (
     <div className="msg">
       <div className="who">{tr("Assistant")}{m.payload?.model ? `, ${m.payload.model}` : ""}</div>
-      {m.payload?.incomplete && <div className="figcheck">{tr("This answer is incomplete and must not be relied on.")}</div>}
+      {m.payload?.incomplete && <div className="figcheck" dir="auto">{tr("This answer is incomplete and must not be relied on.")}</div>}
       <Markdown text={m.content} />
       {(m.payload?.memories || []).length > 0 && (
         <details className="memory-used"><summary className="xs muted"><Icon name="memory" size={13} />{" "}{tr("Memory consulted (")}{m.payload.memories.length})</summary>
@@ -325,13 +325,13 @@ function MessageView({ m }: { m: Message }): ReactNode {
             {x.scope === "personal" ? <span className="muted">{" "}{tr("(only you)")}</span> : null}</li>)}</ul></details>
       )}
       {flagged.length > 0 && (
-        <div className="figcheck">{tr("Check before relying on:")}{" "}{flagged.join(", ")}{tr(". These figures do not appear in any tool result or message in this conversation.")}</div>
+        <div className="figcheck" dir="auto">{tr("Check before relying on:")}{" "}{flagged.join(", ")}{tr(". These figures do not appear in any tool result or message in this conversation.")}</div>
       )}
       {unsourced.length > 0 && (
-        <div className="figcheck">{tr("A calculation in this answer used figures that were read nowhere:")}{" "}{unsourced.join(", ")}{tr(". Its result is not treated as checked.")}</div>
+        <div className="figcheck" dir="auto">{tr("A calculation in this answer used figures that were read nowhere:")}{" "}{unsourced.join(", ")}{tr(". Its result is not treated as checked.")}</div>
       )}
       {fromUser.length > 0 && (
-        <div className="figcheck">{tr("From your messages, not checked against the books:")}{" "}{fromUser.join(", ")}</div>
+        <div className="figcheck" dir="auto">{tr("From your messages, not checked against the books:")}{" "}{fromUser.join(", ")}</div>
       )}
     </div>
   );

@@ -1500,7 +1500,6 @@ const d: Record<string, string> = {
   "Days to collect a sale": "أيام تحصيل المبيعات (DSO)",
   "Decisions": "القرارات",
   "Depreciation": "الإهلاك",
-  "Everything the business spent to earn that revenue, including payroll, depreciation, interest and tax.": "كل ما أنفقته الشركة لتحقيق تلك الإيرادات، بما في ذلك الرواتب والإهلاك والفوائد والضرائب.",
   "Excel import": "استيراد Excel",
   "Executive": "تنفيذي",
   "Executive overview": "الملخص التنفيذي",
@@ -1956,5 +1955,8 @@ const d: Record<string, string> = {
   "Leave it to the model": "اتركه للنموذج",
   "Endpoints or models": "نقاط النهاية أو النماذج",
   "One per line: a dedicated endpoint's OCID (ocid1.generativeaiendpoint…) or an on-demand model id.": "واحد في كل سطر: معرّف نقطة نهاية مخصّصة (ocid1.generativeaiendpoint…) أو معرّف نموذج عند الطلب.",
+  "Total expenses (incl. cost of sales)": "إجمالي المصروفات (شاملة تكلفة المبيعات)",
+  "Everything the business spent to earn that revenue: cost of sales, payroll, depreciation, interest and tax.": "كل ما أنفقته المنشأة لتحقيق ذلك الإيراد: تكلفة المبيعات والرواتب والإهلاك والفوائد والضريبة.",
+  "Total liabilities and equity": "إجمالي الالتزامات وحقوق الملكية",
 };
 export default d;

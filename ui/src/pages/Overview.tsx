@@ -18,7 +18,7 @@ const HEALTH: Record<string, [string, string]> = {
   at_risk: [N("At risk"), N("Cash or profit is under pressure. Decisions are needed now.")],
 };
 const MEASURE: Record<string, string> = {
-  revenue: N("Revenue"), expenses: N("Expenses"), net_profit: N("Net profit"), cash: N("Cash"), ocf: N("Operating cash flow"),
+  revenue: N("Revenue"), expenses: N("Total expenses (incl. cost of sales)"), net_profit: N("Net profit"), cash: N("Cash"), ocf: N("Operating cash flow"),
   fcf: N("Free cash flow"), receivables: N("Owed by customers"), payables: N("Owed to suppliers"), cogs: N("Cost of sales"),
   gross_profit: N("Gross profit"), payroll: N("Payroll"), opex: N("Other operating expenses"), depreciation: N("Depreciation"),
   operating_profit: N("Operating profit"), other_income: N("Other income"), other_expense: N("Other expenses"),
@@ -26,7 +26,7 @@ const MEASURE: Record<string, string> = {
 };
 const EXPLAIN: Record<string, string> = {
   revenue: N("Sales invoiced this month, before any costs."),
-  expenses: N("Everything the business spent to earn that revenue, including payroll, depreciation, interest and tax."),
+  expenses: N("Everything the business spent to earn that revenue: cost of sales, payroll, depreciation, interest and tax."),
   net_profit: N("What is left of revenue after every cost. The margin is over the last three months."),
   cash: N("Money in the bank at the end of the month."),
   ocf: N("Cash that day-to-day trading brought in (or used) this month, before investments and loans."),
