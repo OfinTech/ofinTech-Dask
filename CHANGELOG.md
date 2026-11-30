@@ -7,6 +7,23 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Three things a customer asked for, 1 Dec 2026.**
+  - *Arabic in the assistant read left-to-right.* The page's direction is set from the interface language
+    (`i18n.ts`), so a person on the English interface who asked in Arabic got an answer laid out LTR — and a
+    finance answer that starts with a figure put the number first and the Arabic after it, which reads backwards.
+    Every block the answer renderer emits (paragraph, heading, list item, quote, table cell) and the person's own
+    message bubble now carry `dir="auto"`, so each one takes its direction from its first strong character,
+    regardless of the interface language: a block that opens with digits or Latin stays LTR, one that opens with
+    Arabic becomes RTL and aligns to its start edge.
+  - *The balance sheet now shows the accounting identity.* A new **Total liabilities and equity** line is drawn
+    right after equity, on the Statements page and in the assistant's balance-sheet table, so a reader sees it tie
+    to **Total assets** at a glance (assets = liabilities + equity). Computed once in `analysis/statements.py`
+    (`total_liabilities_equity`) and read by both. Note: equity is still derived as assets less liabilities, so the
+    line ties by construction; computing equity from the equity accounts, to make the tie a real control, is a
+    separate change left to the owner's decision.
+  - *The Overview "Expenses" tile was renamed* to **Total expenses (incl. cost of sales)**, and its explanation now
+    leads with cost of sales, because the figure is every cost line including cost of sales and the old label did
+    not say so. In English, Arabic, Spanish and French.
 - **Answers from Oracle OCI Generative AI are streamed, and correct answers lose a false warning.** Two things
   seen on 30 Nov 2026 with the second model on OCI in production, fifteen questions on workspace SDF checked
   against the engine's own tables. First, every answer arrived whole after 10 to 15 seconds of an empty screen:

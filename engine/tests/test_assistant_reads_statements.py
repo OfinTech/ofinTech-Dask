@@ -89,6 +89,12 @@ class AssistantReadsStatementsTest(unittest.TestCase):
         bs = self.call("financial_statements", {"statement": "balance_sheet", "months": 1}).for_model()
         for key in ("total_assets", "total_liabilities", "equity", "working_capital"):
             self.assertIn(money(page["balance_sheet"]["totals"][key][0]), bs, key)
+        # the accounting identity is shown and ties: total liabilities and equity equals total assets
+        totals = page["balance_sheet"]["totals"]
+        self.assertIn("Total liabilities and equity", bs)
+        self.assertAlmostEqual(totals["total_liabilities_equity"][0], totals["total_assets"][0], places=2)
+        self.assertEqual(totals["total_liabilities_equity"][0],
+                         round(totals["total_liabilities"][0] + totals["equity"][0], 2))
         cf = self.call("financial_statements", {"statement": "cash_flow", "months": 1}).for_model()
         self.assertIn(f"Closing cash | {money(page['cash_flow'][0]['closing'])}", cf)
         self.assertIn(f"Operating cash flow | {money(page['cash_flow'][0]['operating'])}", cf)

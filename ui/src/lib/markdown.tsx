@@ -1,6 +1,12 @@
 // A small Markdown renderer that builds React elements directly. Model output is never inserted
 // as HTML: there is no dangerouslySetInnerHTML anywhere in the app, and links open externally only
 // for http(s) URLs.
+//
+// Every block carries dir="auto" so its direction follows its own text, not the UI language. A
+// person on the English UI who asks in Arabic gets an Arabic answer, and without this it rendered
+// left-to-right (reported by a user, 1 Dec 2026): the page's dir is set from the chrome's language
+// (i18n.ts), so the content's own direction has to be resolved per block. A block that starts with
+// digits or Latin stays ltr; one that starts with Arabic becomes rtl, and aligns to its start edge.
 import { Fragment, type ReactNode } from "react";
 import { openExternal } from "./api";
 
@@ -59,7 +65,7 @@ export function Markdown({ text }: { text: string }): ReactNode {
     if (h) {
       const level = Math.min(h[1].length + 1, 4);
       const Tag = (`h${level}`) as "h2" | "h3" | "h4";
-      blocks.push(<Tag key={k++}>{inline(h[2], `h${k}`)}</Tag>);
+      blocks.push(<Tag key={k++} dir="auto">{inline(h[2], `h${k}`)}</Tag>);
       i++;
       continue;
     }
@@ -72,11 +78,11 @@ export function Markdown({ text }: { text: string }): ReactNode {
       blocks.push(
         <div className="table-wrap" key={k++}>
           <table className="ledger">
-            <thead><tr>{head.map((c, j) => <th key={j} className={numericCol[j] ? "num" : ""}>{inline(c)}</th>)}</tr></thead>
+            <thead><tr>{head.map((c, j) => <th key={j} dir="auto" className={numericCol[j] ? "num" : ""}>{inline(c)}</th>)}</tr></thead>
             <tbody>
               {rows.map((r, ri) => (
                 <tr key={ri}>{head.map((_, j) => (
-                  <td key={j} className={(numericCol[j] ? "num " : "") + (/^[-−(]/.test(r[j] || "") && numericCol[j] ? "neg" : "")}>
+                  <td key={j} dir="auto" className={(numericCol[j] ? "num " : "") + (/^[-−(]/.test(r[j] || "") && numericCol[j] ? "neg" : "")}>
                     {inline(r[j] || "")}
                   </td>))}
                 </tr>
@@ -99,13 +105,13 @@ export function Markdown({ text }: { text: string }): ReactNode {
         }
       }
       const ListTag = ordered ? "ol" : "ul";
-      blocks.push(<ListTag key={k++}>{items.map((it, j) => <li key={j}>{inline(it, `l${k}-${j}`)}</li>)}</ListTag>);
+      blocks.push(<ListTag key={k++} dir="auto">{items.map((it, j) => <li key={j} dir="auto">{inline(it, `l${k}-${j}`)}</li>)}</ListTag>);
       continue;
     }
     if (line.startsWith(">")) {
       const quote: string[] = [];
       while (i < lines.length && lines[i].startsWith(">")) quote.push(lines[i++].replace(/^>\s?/, ""));
-      blocks.push(<blockquote key={k++} className="muted">{inline(quote.join(" "))}</blockquote>);
+      blocks.push(<blockquote key={k++} dir="auto" className="muted">{inline(quote.join(" "))}</blockquote>);
       continue;
     }
     const para: string[] = [];
@@ -113,7 +119,7 @@ export function Markdown({ text }: { text: string }): ReactNode {
       !(lines[i].includes("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1]))) {
       para.push(lines[i++]);
     }
-    blocks.push(<p key={k++}>{para.map((p, j) => <Fragment key={j}>{j > 0 && <br />}{inline(p, `p${k}-${j}`)}</Fragment>)}</p>);
+    blocks.push(<p key={k++} dir="auto">{para.map((p, j) => <Fragment key={j}>{j > 0 && <br />}{inline(p, `p${k}-${j}`)}</Fragment>)}</p>);
   }
   return <div className="answer">{blocks}</div>;
 }

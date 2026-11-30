@@ -199,7 +199,8 @@ BS_LABELS = {"cash": "Bank and cash", "receivables": "Receivables", "inventory":
              "current_assets": "Total current assets", "non_current_assets": "Total non-current assets",
              "current_liabilities": "Total current liabilities", "non_current_liabilities": "Total non-current liabilities",
              "total_assets": "Total assets", "total_liabilities": "Total liabilities",
-             "equity": "Equity (assets less liabilities)", "working_capital": "Working capital", "net_debt": "Net debt"}
+             "equity": "Equity (assets less liabilities)", "total_liabilities_equity": "Total liabilities and equity",
+             "working_capital": "Working capital", "net_debt": "Net debt"}
 CF_LABELS = [("opening", "Opening cash"), ("operating", "Operating cash flow"), ("investing", "Investing cash flow"),
              ("financing", "Financing cash flow"), ("net", "Net change in cash"), ("closing", "Closing cash"),
              ("free", "Free cash flow"), ("cash_in", "Cash received"), ("cash_out", "Cash paid")]
@@ -242,8 +243,10 @@ def _statement_rows(r: dict[str, Any], statement: str) -> list[list[Any]]:
         for section in bs["sections"]:
             rows += [[BS_LABELS.get(x["measure"], x["measure"]), *x["values"]] for x in section["rows"]]
             rows.append([BS_LABELS[section["section"]], *section["total"]])
+        # assets, then liabilities, equity and their sum together, so the identity (assets = liabilities + equity)
+        # is read at a glance, then working capital and net debt
         rows += [[BS_LABELS[k], *bs["totals"][k]] for k in ("total_assets", "total_liabilities", "equity",
-                                                              "working_capital", "net_debt")]
+                                                            "total_liabilities_equity", "working_capital", "net_debt")]
         return rows
     return [[label, *[m[key] for m in r["cash_flow"]]] for key, label in CF_LABELS]
 

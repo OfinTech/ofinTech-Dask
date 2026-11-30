@@ -243,6 +243,10 @@ class Statements:
                      "accounts": len(led.by_account.get(r, {}).get(m, {}))} for r in roles]
             bs.append({"section": section, "rows": rows, "total": [_r(sum(stock(r, x) for r in roles)) for x in cols]})
         totals = {k: [_r(stock(k, x)) for x in cols] for k in ("total_assets", "total_liabilities", "equity", "working_capital", "net_debt")}
+        # The accounting identity, shown so a reader can see the two sides tie: assets = liabilities + equity. With
+        # equity derived as assets less liabilities it ties by construction; the independent check against the
+        # equity accounts is a later change (docs/DECISIONS pending). Here it is the line the eye looks for first.
+        totals["total_liabilities_equity"] = [_r(stock("total_liabilities", x) + stock("equity", x)) for x in cols]
 
         cf = []
         first = months.index(cols[0])
