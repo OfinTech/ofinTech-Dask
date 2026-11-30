@@ -8,8 +8,8 @@ openpyxl==3.1.5
 Pillow==13.0.0
 cryptography==50.0.2
 python-multipart==0.0.34
-PyYAML==6.0.3
-pypdf==7.1.1
+PyYAML==6.0.4
+pypdf==7.2.0
 python-docx==1.2.0
 # python-docx's XML library, pinned here because python-docx accepts any version: on 27 Nov 2026 lxml 6.2.0
 # came out before its arm64 wheel, so the image tried to compile it and failed. A new version arrives through
