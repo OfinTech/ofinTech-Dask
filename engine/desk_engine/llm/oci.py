@@ -11,7 +11,7 @@ OCI's Generative AI API keys (a bearer token) were tried first against a dedicat
 answered 404 on 29 Nov 2026 even with an IAM policy naming the key; a request signed this way was answered. So
 signing is the only scheme here.
 
-The answer is asked for whole (``isStream: false``): Desk receives it as one text event and a done event."""
+The answer is streamed (``isStream: true``): text reaches the person as it is written."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from ..errors import Invalid, UpstreamError
 from .base import ChatMessage, LLMResult, StreamEvent, ToolCall, ToolSpec, Usage
-from .openai_compat import safe_tool_name, transport_error, upstream_error
+from .openai_compat import incomplete_error, safe_tool_name, transport_error, upstream_error
 
 API_VERSION = "20231130"
 DEFAULT_BASE_URL = "https://inference.generativeai.me-riyadh-1.oci.oraclecloud.com"
@@ -132,7 +132,8 @@ class OCIModel:
 
     def _body(self, messages: list[ChatMessage], tools: list[ToolSpec], temperature: float | None,
               max_tokens: int | None, reasoning: bool) -> dict[str, Any]:
-        req: dict[str, Any] = {"apiFormat": "GENERIC", "messages": to_generic(messages), "isStream": False,
+        req: dict[str, Any] = {"apiFormat": "GENERIC", "messages": to_generic(messages), "isStream": True,
+                               "streamOptions": {"isIncludeUsage": True},
                                "maxTokens": max_tokens or self.default_max_tokens}
         if tools:
             req["tools"] = [{"type": "FUNCTION", "name": safe_tool_name(t.name), "description": t.description[:1024],
@@ -144,64 +145,134 @@ class OCIModel:
             req["reasoningEffort"] = self.reasoning_effort
         return {"compartmentId": self.compartment_id, "servingMode": self._serving_mode(), "chatRequest": req}
 
-    async def _post(self, body: dict[str, Any]) -> httpx.Response:
+    def _signed(self, body: dict[str, Any]) -> tuple[str, dict[str, str], bytes]:
         url = f"{self.base_url}/{API_VERSION}/actions/chat"
         raw = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
-        headers = sign_headers(self.key, self.key_id, "POST", url, raw)
-        try:
-            async with self._client() as client:
-                return await client.post(url, headers=headers, content=raw)
-        except httpx.TransportError as exc:
-            raise transport_error(self.label, exc) from exc
+        return url, sign_headers(self.key, self.key_id, "POST", url, raw), raw
 
     async def stream(self, messages: list[ChatMessage], tools: list[ToolSpec], *,
                      temperature: float | None = None, max_tokens: int | None = None) -> AsyncIterator[StreamEvent]:
+        """The answer as OCI streams it (server-sent events), read in the shape captured from a dedicated endpoint
+        in me-riyadh-1 on 30 Nov 2026:
+
+          {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":"one"}]}}       a piece of text
+          {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","id":"...","name":"..."}]}}
+          {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"{\"mo"}]}}
+          {"message":{"role":"ASSISTANT"},"finishReason":"tool_calls"}
+          {"usage":{"promptTokens":284,"completionTokens":34,...}}
+          [DONE]
+
+        A tool call opens with its id and name; the pieces of its arguments that follow carry neither and belong to
+        the call opened last. As every other provider here, an answer that ends without a finish reason, or with
+        a piece that cannot be read, is not used."""
         name_map = {safe_tool_name(t.name): t.name for t in tools}
-        reasoning = self.model not in _REFUSES_REASONING
-        resp = await self._post(self._body(messages, tools, temperature, max_tokens, reasoning))
-        if resp.status_code == 400 and reasoning and self.reasoning_effort and "reasoning" in resp.text.lower():
-            # A model that does not think refuses the field; asked once more without it, and remembered.
-            resp = await self._post(self._body(messages, tools, temperature, max_tokens, False))
-            if resp.status_code < 400:
-                _REFUSES_REASONING.add(self.model)
-        if resp.status_code >= 400:
-            raise upstream_error(self.label, resp.status_code, resp.text, resp.headers.get("retry-after"))
+        reasoning = self.model not in _REFUSES_REASONING and bool(self.reasoning_effort)
+        text_parts: list[str] = []
+        calls: list[dict[str, str]] = []
+        usage = Usage()
+        reason = ""
+        ended = False
+        malformed = 0
         try:
-            data = resp.json()
-            chat = data["chatResponse"]
-            choice = (chat.get("choices") or [None])[0]
-        except (ValueError, KeyError, TypeError) as exc:
-            raise UpstreamError(f"{self.label} sent a response that could not be read; the answer was not used.",
-                                code="llm_malformed") from exc
-        if not isinstance(choice, dict):
-            raise UpstreamError(f"{self.label} ended the response before it was complete; the answer was not used.",
-                                code="llm_incomplete")
-        message = choice.get("message") or {}
-        text = "".join(p.get("text") or "" for p in message.get("content") or [] if isinstance(p, dict)
-                       and (p.get("type") or "TEXT").upper() == "TEXT")
-        calls = []
-        for i, tc in enumerate(message.get("toolCalls") or []):
-            raw_args = tc.get("arguments")
-            if isinstance(raw_args, dict):
-                args: Any = raw_args
-            else:
-                try:
-                    args = json.loads(raw_args or "{}")
-                except (json.JSONDecodeError, TypeError):
-                    args = {"_invalid_json": str(raw_args)[:2000]}
-            name = tc.get("name") or ""
-            calls.append(ToolCall(tc.get("id") or f"call_{i}", name_map.get(name, name),
-                                  args if isinstance(args, dict) else {}))
-        reason = str(choice.get("finishReason") or "stop").lower()
+            async with self._client() as client:
+                url, headers, raw = self._signed(self._body(messages, tools, temperature, max_tokens, reasoning))
+                async with client.stream("POST", url, headers=headers, content=raw) as resp:
+                    if resp.status_code == 400 and reasoning:
+                        detail = (await resp.aread()).decode(errors="replace")
+                        if "reasoning" in detail.lower():
+                            # A model that does not think refuses the field: asked once more without it, and the
+                            # refusal is remembered once that answer comes back.
+                            self_refused = True
+                        else:
+                            raise upstream_error(self.label, 400, detail)
+                    else:
+                        self_refused = False
+                    if not self_refused:
+                        if resp.status_code >= 400:
+                            raise upstream_error(self.label, resp.status_code,
+                                                 (await resp.aread()).decode(errors="replace"),
+                                                 resp.headers.get("retry-after"))
+                        async for ev in self._read(resp, text_parts, calls):
+                            if ev[0] == "text":
+                                yield StreamEvent("text", delta=ev[1])
+                            elif ev[0] == "finish":
+                                reason, ended = ev[1], True
+                            elif ev[0] == "usage":
+                                usage = ev[1]
+                            elif ev[0] == "malformed":
+                                malformed += 1
+                            elif ev[0] == "done":
+                                ended = ended or bool(reason)
+            if self_refused:
+                async for e in self._without_reasoning(messages, tools, temperature, max_tokens):
+                    yield e
+                return
+        except httpx.TransportError as exc:
+            raise transport_error(self.label, exc) from exc
+        if malformed or not ended:
+            raise incomplete_error(self.label, malformed)
         if reason == "error":
             raise UpstreamError(f"{self.label} reported an error in place of an answer; the answer was not used.",
                                 code="llm_error")
+        tool_calls = []
+        for i, c in enumerate(calls):
+            try:
+                args: Any = json.loads(c["args"] or "{}")
+            except json.JSONDecodeError:
+                args = {"_invalid_json": c["args"][:2000]}
+            tool_calls.append(ToolCall(c["id"] or f"call_{i}", name_map.get(c["name"], c["name"]),
+                                       args if isinstance(args, dict) else {}))
         finish = _FINISH.get(reason, reason)
-        if calls and finish == "stop":
+        if tool_calls and finish == "stop":
             finish = "tool_calls"
-        u = chat.get("usage") or {}
-        usage = Usage(int(u.get("promptTokens") or 0), int(u.get("completionTokens") or 0),
-                      int((u.get("promptTokensDetails") or {}).get("cachedTokens") or 0))
-        if text:
-            yield StreamEvent("text", delta=text)
-        yield StreamEvent("done", result=LLMResult(text, calls, usage, finish))
+        yield StreamEvent("done", result=LLMResult("".join(text_parts), tool_calls, usage, finish))
+
+    async def _without_reasoning(self, messages: list[ChatMessage], tools: list[ToolSpec], temperature: float | None,
+                                 max_tokens: int | None) -> AsyncIterator[StreamEvent]:
+        _REFUSES_REASONING.add(self.model)
+        try:
+            async for e in self.stream(messages, tools, temperature=temperature, max_tokens=max_tokens):
+                yield e
+        except Exception:
+            _REFUSES_REASONING.discard(self.model)     # remembered only once the model answers without it
+            raise
+
+    async def _read(self, resp: httpx.Response, text_parts: list[str],
+                    calls: list[dict[str, str]]) -> AsyncIterator[tuple[str, Any]]:
+        async for line in resp.aiter_lines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                yield ("done", None)
+                return
+            try:
+                event = json.loads(payload)
+            except json.JSONDecodeError:
+                yield ("malformed", None)
+                continue
+            if not isinstance(event, dict):
+                yield ("malformed", None)
+                continue
+            if event.get("usage"):
+                u = event["usage"]
+                yield ("usage", Usage(int(u.get("promptTokens") or 0), int(u.get("completionTokens") or 0),
+                                      int((u.get("promptTokensDetails") or {}).get("cachedTokens") or 0)))
+            message = event.get("message") or {}
+            for part in message.get("content") or []:
+                if isinstance(part, dict) and (part.get("type") or "TEXT").upper() == "TEXT" and part.get("text"):
+                    text_parts.append(part["text"])
+                    yield ("text", part["text"])
+            for tc in message.get("toolCalls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                if tc.get("id") or tc.get("name") or not calls:
+                    calls.append({"id": tc.get("id") or "", "name": tc.get("name") or "", "args": ""})
+                args = tc.get("arguments")
+                if isinstance(args, dict):
+                    args = json.dumps(args)
+                if args:
+                    calls[-1]["args"] += args
+            if event.get("finishReason"):
+                yield ("finish", str(event["finishReason"]).lower())

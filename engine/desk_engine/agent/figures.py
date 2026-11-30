@@ -199,7 +199,7 @@ def _half(v: float) -> float:
     return 0.5 * 10 ** -decimals
 
 
-def _sourced(v: float, evidence: list[Figure]) -> bool:
+def _sourced(v: float, evidence: list[Figure], derived: list[tuple[float, float]] = ()) -> bool:
     if abs(v) in CONSTANTS or (float(v).is_integer() and abs(v) <= 12):
         return True
     half = _half(v)
@@ -209,11 +209,48 @@ def _sourced(v: float, evidence: list[Figure]) -> bool:
             return True
         if e.kind == "percent" and abs(abs(v) * 100 - abs(e.value)) <= e.half_unit + 1e-9:
             return True                                # 0.561 for "56.1%"
-    return False
+    return any(abs(abs(v) - abs(d)) <= max(half, dh) + 1e-6 for d, dh in derived)
+
+
+# How far the search for a total goes: the longest run of a row that is added up (a year of months), and the most
+# figures a row may have for its pairs to be tried. A row of a statement is at most 12 months and a year to date.
+_RUN = 13
+_ROW = 16
+
+
+def row_derivations(texts: list[str]) -> list[tuple[float, float]]:
+    """Figures one step from a single row of a table a tool showed, with the rounding each can carry: the total
+    of a run of the row (a quarter of months, a year) and the difference of two of its figures (the change between
+    two months, a loan repaid between two month-ends). A row is a line of a tool's text: the tools write a table
+    one row to a line.
+
+    Seen on 30 Nov 2026 in production: correct answers were shown "a calculation in this answer used figures that
+    were read nowhere" because the model gave the calculator a quarter's total, or the change in working capital,
+    instead of the figures it was made of -- each one step along a row on screen.
+
+    Kept to one row on purpose. A figure of the user's added to a tool's figure is not accepted: a what-if with
+    its sign reversed (a missing cost added to profit) is exactly that sum, and it must stay visible."""
+    out: list[tuple[float, float]] = []
+    for text in texts:
+        for line in (text or "").splitlines():
+            row = [f for f in parse(line, evidence=True) if f.kind == "amount"]
+            if len(row) > _ROW:
+                continue
+            for i in range(len(row)):
+                total, half = row[i].value, row[i].half_unit
+                for j in range(i + 1, min(len(row), i + _RUN)):
+                    # A ledger figure shown to the cent is exact, so the total of a run is exact too: the tolerance is
+                    # the coarsest figure's rounding, not the sum of them (a figure a cent out stays a figure a cent
+                    # out, however many figures went into the total)
+                    total += row[j].value
+                    half = max(half, row[j].half_unit)
+                    out.append((total, half))                         # a run: i..j
+                    out.append((row[j].value - row[i].value, max(row[i].half_unit, row[j].half_unit)))
+    return out
 
 
 def sound_calculations(calcs: list[tuple[Any, str]], evidence_texts: list[str], *,
-                       since: int = 0) -> tuple[list[str], list[str]]:
+                       since: int = 0, derived: list[tuple[float, float]] = ()) -> tuple[list[str], list[str]]:
     """The results of the calculator calls whose inputs all have a source, and the inputs that have none (as text,
     in call order). A sound result becomes evidence for the calls after it: a total, then a share of that total.
 
@@ -225,7 +262,7 @@ def sound_calculations(calcs: list[tuple[Any, str]], evidence_texts: list[str], 
     sound: list[str] = []
     orphans: list[str] = []
     for i, (args, result) in enumerate(calcs):
-        missing = [v for v in _numbers(args) if not _sourced(v, evidence)]
+        missing = [v for v in _numbers(args) if not _sourced(v, evidence, derived)]
         if missing:
             if i >= since:
                 orphans += [f"{v:,.10g}" for v in missing]
@@ -235,7 +272,8 @@ def sound_calculations(calcs: list[tuple[Any, str]], evidence_texts: list[str], 
     return sound, list(dict.fromkeys(orphans))
 
 
-def classify(answer: str, tool_texts: list[str], user_texts: list[str], memory_texts: list[str]) -> list[Figure]:
+def classify(answer: str, tool_texts: list[str], user_texts: list[str], memory_texts: list[str], *,
+             derived: list[tuple[float, float]] = ()) -> list[Figure]:
     tools = [f for t in tool_texts for f in parse(t, evidence=True)]
     users = [f for t in user_texts for f in parse(t)]
     memories = [f for t in memory_texts for f in parse(t)]
@@ -259,6 +297,10 @@ def classify(answer: str, tool_texts: list[str], user_texts: list[str], memory_t
                 grew = True
         if not grew:
             break
+    for f in figs:      # one step from a row a tool showed (row_derivations): a loan repaid between two month-ends
+        if not f.provenance and f.kind == "amount" and any(
+                abs(abs(f.value) - abs(d)) <= max(f.half_unit, dh) + 1e-6 for d, dh in derived):
+            f.provenance, f.via = "derived", {"op": "row"}
     for f in figs:
         if f.provenance:
             continue
@@ -277,10 +319,12 @@ def report(answer: str, tool_texts: list[str], user_texts: list[str], memory_tex
     ``tool_texts``: only those whose inputs have a source count as evidence. ``calcs_since`` is how many of them
     were made before the user's latest message; unsourced inputs are reported for the ones after it."""
     orphans: list[str] = []
+    derived = row_derivations(tool_texts)
     if calcs:
-        sound, orphans = sound_calculations(calcs, [*tool_texts, *user_texts, *memory_texts], since=calcs_since)
+        sound, orphans = sound_calculations(calcs, [*tool_texts, *user_texts, *memory_texts], since=calcs_since,
+                                            derived=derived)
         tool_texts = [*tool_texts, *sound]
-    figs = classify(answer, tool_texts, user_texts, memory_texts)
+    figs = classify(answer, tool_texts, user_texts, memory_texts, derived=derived)
 
     def uniq(xs: list[str]) -> list[str]:
         return list(dict.fromkeys(xs))[:20]

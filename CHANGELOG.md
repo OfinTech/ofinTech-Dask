@@ -7,6 +7,18 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Answers from Oracle OCI Generative AI are streamed, and correct answers lose a false warning.** Two things
+  seen on 30 Nov 2026 with the second model on OCI in production, fifteen questions on workspace SDF checked
+  against the engine's own tables. First, every answer arrived whole after 10 to 15 seconds of an empty screen:
+  the OCI provider now streams (`isStream: true`), read in the event shape captured from the dedicated endpoint
+  that day, text and tool calls alike, with the token counts at the end; a stream that ends without a finish
+  reason or carries a piece that cannot be read is not used. Second, 3 of the 15 correct answers were shown "a
+  calculation in this answer used figures that were read nowhere": the model had given the calculator a quarter's
+  total, the change in working capital or a loan repaid, each one step along a single row of a table it had been
+  shown. Such a figure (the total of a run of one row, or the difference of two of its figures) now has a source.
+  Kept to one row and to the figures' own rounding: figures from different rows are not added up, a figure a cent
+  out is still caught, and a figure of the user's added to a tool's is not accepted, because a what-if with its
+  sign reversed is exactly that sum (the third of the three answers, a payroll correction, keeps its warning).
 - **Oracle OCI Generative AI, asked directly.** A model imported into OCI and served on a dedicated endpoint
   could only be reached through a proxy that signs requests, because OCI does not take an API key the way the
   other providers do: on 29 Nov 2026 an OCI Generative AI API key sent as a bearer token was answered 404 by a
@@ -16,8 +28,7 @@ migrations are applied automatically on start-up and are never rewritten once re
   dedicated endpoint, anything else as an on-demand model. Thinking is off by default (`reasoningEffort: NONE`):
   on the same day a 150-token answer from an imported model spent 125 of them on reasoning. A model that refuses
   the setting is asked once more without it. The private key is stored encrypted and never shown again; the
-  OCIDs and fingerprint are checked when they are entered, and so is the key. Answers arrive whole, not word by
-  word. In English, Arabic, Spanish and French. `docs/OCI.md`.
+  OCIDs and fingerprint are checked when they are entered, and so is the key. In English, Arabic, Spanish and French. `docs/OCI.md`.
 - **A workflow can repeat steps over a list, and run steps at the same time.** A workflow was one line of steps,
   each run once, so doing the same thing for every overdue invoice meant one step per invoice, written by hand
   for a list nobody knows in advance. Two steps are new, and both own the steps right after them. **Repeat**

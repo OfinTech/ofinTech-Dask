@@ -59,13 +59,58 @@ def verify(request: httpx.Request, public_key: rsa.RSAPublicKey | None = None) -
     return fields["keyId"]
 
 
-def answer(text: str = "", tool_calls: list[dict[str, Any]] | None = None, finish: str = "stop") -> dict[str, Any]:
-    message: dict[str, Any] = {"role": "ASSISTANT", "content": [{"type": "TEXT", "text": text}] if text else None}
-    if tool_calls:
-        message["toolCalls"] = tool_calls
-    return {"modelId": "x", "modelVersion": "0.2", "chatResponse": {
-        "apiFormat": "GENERIC", "choices": [{"index": 0, "message": message, "finishReason": finish}],
-        "usage": {"promptTokens": 31, "completionTokens": 4, "totalTokens": 35}}}
+def answer(text: str = "", tool_calls: list[dict[str, Any]] | None = None, finish: str = "stop") -> httpx.Response:
+    """A streamed answer in the shape OCI sent from a dedicated endpoint on 30 Nov 2026: text in pieces, a tool call
+    opened by its id and name and its arguments in pieces, then the finish reason, the usage and [DONE]."""
+    events: list[Any] = [{"index": 0, "message": {"role": "ASSISTANT", "content": [{"type": "TEXT", "text": ""}]}}]
+    for i in range(0, len(text), 3):
+        events.append({"index": 0, "message": {"role": "ASSISTANT", "content": [{"type": "TEXT", "text": text[i:i + 3]}]}})
+    for c in tool_calls or []:
+        events.append({"index": 0, "message": {"role": "ASSISTANT", "toolCalls": [
+            {"type": "FUNCTION", "id": c["id"], "name": c["name"]}]}})
+        for i in range(0, len(c["arguments"]), 4):
+            events.append({"index": 0, "message": {"role": "ASSISTANT", "toolCalls": [
+                {"type": "FUNCTION", "arguments": c["arguments"][i:i + 4]}]}})
+    if finish:
+        events.append({"message": {"role": "ASSISTANT"}, "finishReason": finish})
+    events.append({"usage": {"completionTokens": 4, "promptTokens": 31, "totalTokens": 35,
+                             "completionTokensDetails": {"reasoningTokens": 0}, "promptTokensDetails": {"cachedTokens": 0}}})
+    body = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+    return httpx.Response(200, content=body.encode(), headers={"content-type": "text/event-stream"})
+
+
+# The plain answer exactly as captured from CFAI_DESK in me-riyadh-1 on 30 Nov 2026 ("Say: one, two, three.").
+CAPTURED = """data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":""}]},"pad":"aaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":"one"}]},"pad":"aaaaaaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":","}]},"pad":"aaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":" two"}]},"pad":"aaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":","}]},"pad":"aaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":" three"}]},"pad":"aaaaaaaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":"."}]},"pad":"aaaaaaaa"}
+data: {"message":{"role":"ASSISTANT"},"finishReason":"stop","pad":"aaaaaaa"}
+data: {"usage":{"completionTokens":7,"promptTokens":20,"totalTokens":27,"completionTokensDetails":{"reasoningTokens":0},"promptTokensDetails":{"cachedTokens":0}},"pad":"aaaaaaaaaaaa"}
+data: [DONE]
+"""
+# The tool call captured the same day ("Profit and loss for 2026-10?").
+CAPTURED_TOOL = """data: {"index":0,"message":{"role":"ASSISTANT","content":[{"type":"TEXT","text":""}]},"pad":"aaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","id":"chatcmpl-tool-aea4a7755cb9b2d6","name":"financial_statements"}]},"pad":"aaaaaaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"{\\"month\\": \\""}]},"pad":"aaaaaaaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"2"}]},"pad":"a"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"0"}]},"pad":"aaaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"2"}]},"pad":"aaaaaaaaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"6"}]},"pad":"aaaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"-"}]},"pad":"aa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"1"}]},"pad":"aaaa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"0"}]},"pad":"aa"}
+data: {"index":0,"message":{"role":"ASSISTANT","toolCalls":[{"type":"FUNCTION","arguments":"\\"}"}]},"pad":"aaaaaaa"}
+data: {"message":{"role":"ASSISTANT"},"finishReason":"tool_calls","pad":"aaaaaaaaaaaa"}
+data: {"usage":{"completionTokens":34,"promptTokens":284,"totalTokens":318,"completionTokensDetails":{"reasoningTokens":0},"promptTokensDetails":{"cachedTokens":0}},"pad":"a"}
+data: [DONE]
+"""
+
+
+def sse(raw: str) -> httpx.Response:
+    return httpx.Response(200, content=raw.encode(), headers={"content-type": "text/event-stream"})
 
 
 def collect(model: OCIModel, messages: list[ChatMessage], tools: list[ToolSpec] | None = None) -> Any:
@@ -112,7 +157,7 @@ class Chat(unittest.TestCase):
         self.router.add("POST", CHAT, chat)
 
     def test_a_dedicated_endpoint_is_asked_in_the_generic_format_with_thinking_off(self) -> None:
-        self.replies = [httpx.Response(200, json=answer("OK"))]
+        self.replies = [answer("OK")]
         result = collect(model(self.router), [ChatMessage("system", "You are Desk."), ChatMessage("system", "Be brief."),
                                               ChatMessage("user", "Say OK")])
         self.assertEqual((result.text, result.finish_reason), ("OK", "stop"))
@@ -121,19 +166,20 @@ class Chat(unittest.TestCase):
         self.assertEqual(body["compartmentId"], COMPARTMENT)
         self.assertEqual(body["servingMode"], {"servingType": "DEDICATED", "endpointId": ENDPOINT})
         req = body["chatRequest"]
-        self.assertEqual((req["apiFormat"], req["isStream"], req["reasoningEffort"]), ("GENERIC", False, "NONE"))
+        self.assertEqual((req["apiFormat"], req["isStream"], req["reasoningEffort"]), ("GENERIC", True, "NONE"))
+        self.assertEqual(req["streamOptions"], {"isIncludeUsage": True})
         self.assertEqual(req["messages"], [
             {"role": "SYSTEM", "content": [{"type": "TEXT", "text": "You are Desk.\n\nBe brief."}]},
             {"role": "USER", "content": [{"type": "TEXT", "text": "Say OK"}]}])
 
     def test_a_model_id_is_asked_on_demand(self) -> None:
-        self.replies = [httpx.Response(200, json=answer("OK"))]
+        self.replies = [answer("OK")]
         collect(model(self.router, model="cohere.command-r-plus"), [ChatMessage("user", "hi")])
         self.assertEqual(self.bodies[0]["servingMode"], {"servingType": "ON_DEMAND", "modelId": "cohere.command-r-plus"})
 
     def test_tool_calls_go_out_and_come_back(self) -> None:
-        self.replies = [httpx.Response(200, json=answer(tool_calls=[
-            {"id": "call_1", "type": "FUNCTION", "name": "ledger_trial_balance", "arguments": '{"period": "2026-10"}'}]))]
+        self.replies = [answer(tool_calls=[
+            {"id": "call_1", "type": "FUNCTION", "name": "ledger_trial_balance", "arguments": '{"period": "2026-10"}'}])]
         tools = [ToolSpec("ledger.trial_balance", "Trial balance", {"type": "object", "properties": {}})]
         history = [ChatMessage("user", "TB?"),
                    ChatMessage("assistant", "", tool_calls=[ToolCall("call_0", "ledger.trial_balance", {"period": "2026-09"})]),
@@ -154,14 +200,14 @@ class Chat(unittest.TestCase):
 
     def test_a_model_that_refuses_reasoning_effort_is_asked_again_without_it_and_remembered(self) -> None:
         self.replies = [httpx.Response(400, json={"code": "400", "message": "reasoningEffort is not supported"}),
-                        httpx.Response(200, json=answer("OK")), httpx.Response(200, json=answer("OK"))]
+                        answer("OK"), answer("OK")]
         m = model(self.router)
         collect(m, [ChatMessage("user", "hi")])
         collect(m, [ChatMessage("user", "hi")])
         self.assertEqual(["reasoningEffort" in b["chatRequest"] for b in self.bodies], [True, False, False])
 
     def test_a_cut_answer_and_an_upstream_error_are_reported_as_such(self) -> None:
-        self.replies = [httpx.Response(200, json=answer("par", finish="length")),
+        self.replies = [answer("par", finish="length"),
                         httpx.Response(404, json={"code": "NotAuthorizedOrNotFound", "message": "Authorization failed"})]
         self.assertEqual(collect(model(self.router), [ChatMessage("user", "hi")]).finish_reason, "length")
         from desk_engine.errors import UpstreamError
@@ -170,12 +216,51 @@ class Chat(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "llm_not_found")
 
 
+    def test_the_captured_streams_are_read_as_oci_sent_them(self) -> None:
+        events: list[Any] = []
+
+        async def run(m: OCIModel, tools: list[ToolSpec]) -> Any:
+            async for ev in m.stream([ChatMessage("user", "x")], tools):
+                events.append(ev)
+            return events[-1].result
+        self.replies = [sse(CAPTURED)]
+        result = asyncio.run(run(model(self.router), []))
+        self.assertEqual([e.delta for e in events if e.type == "text"], ["one", ",", " two", ",", " three", "."])
+        self.assertEqual((result.text, result.finish_reason), ("one, two, three.", "stop"))
+        self.assertEqual((result.usage.input_tokens, result.usage.output_tokens), (20, 7))
+        events.clear()
+        self.replies = [sse(CAPTURED_TOOL)]
+        tools = [ToolSpec("financial_statements", "P&L", {"type": "object", "properties": {}})]
+        result = asyncio.run(run(model(self.router), tools))
+        self.assertEqual(result.finish_reason, "tool_calls")
+        self.assertEqual([(c.id, c.name, c.arguments) for c in result.tool_calls],
+                         [("chatcmpl-tool-aea4a7755cb9b2d6", "financial_statements", {"month": "2026-10"})])
+        self.assertEqual(result.usage.input_tokens, 284)
+
+    def test_two_tool_calls_in_one_answer_stay_apart(self) -> None:
+        self.replies = [answer(tool_calls=[{"id": "a", "name": "kpi", "arguments": '{"m": "2026-10"}'},
+                                           {"id": "b", "name": "ageing", "arguments": '{"kind": "receivables"}'}])]
+        tools = [ToolSpec("kpi", "", {}), ToolSpec("ageing", "", {})]
+        result = collect(model(self.router), [ChatMessage("user", "x")], tools)
+        self.assertEqual([(c.id, c.name, c.arguments) for c in result.tool_calls],
+                         [("a", "kpi", {"m": "2026-10"}), ("b", "ageing", {"kind": "receivables"})])
+
+    def test_a_stream_that_stops_without_a_finish_reason_is_not_used(self) -> None:
+        from desk_engine.errors import UpstreamError
+        cut = CAPTURED.split('data: {"message"')[0]          # the text, and then the connection ends
+        for raw in (cut, CAPTURED.replace('"text":" two"', '"text":" two"}}')):
+            self.replies = [sse(raw)]
+            with self.assertRaises(UpstreamError) as ctx:
+                collect(model(self.router), [ChatMessage("user", "x")])
+            self.assertIn(ctx.exception.code, ("llm_incomplete", "llm_malformed"))
+
+
 class Settings(unittest.TestCase):
     def setUp(self) -> None:
         oci_mod._REFUSES_REASONING.clear()
         self.h = Harness()
         self.ws = self.h.setup_workspace(with_model=False)
-        self.h.router.add("POST", CHAT, lambda r: (verify(r), httpx.Response(200, json=answer("OK")))[1])
+        self.h.router.add("POST", CHAT, lambda r: (verify(r), answer("OK"))[1])
 
     def tearDown(self) -> None:
         self.h.close()

@@ -125,3 +125,49 @@ class InTheLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneStepAlongARow(unittest.TestCase):
+    """Seen on 30 Nov 2026 in production: correct answers shown "a calculation in this answer used figures that were
+    read nowhere" because the calculator was given a quarter's total or a change between two month-ends, each one
+    step along a single row of a table the tool had shown."""
+
+    PL = ("Line | 2026-07 | 2026-08 | 2026-09\n"
+          "Revenue | 552,988.15 | 538,842.08 | 572,795.74\n"
+          "Gross profit | 308,276.77 | 293,931.02 | 298,252.66")
+    BS = ("Line | 2026-09 | 2026-10\n"
+          "Working capital | 2,533,497.55 | 2,683,580.86\n"
+          "Long-term debt | 368,000.00 | 360,000.00\n"
+          "Payroll | 126,778.60 | 128,299.94")
+
+    def test_a_quarter_total_given_to_the_calculator_is_sourced(self) -> None:
+        calcs = [({"steps": [{"label": "rev", "expr": 1664625.97}, {"label": "gp", "expr": 900460.45},
+                             {"label": "margin", "expr": "gp / rev * 100"}]},
+                  "Revenue 1,664,625.97\nGross profit 900,460.45\nGross margin 54.09")]
+        r = report("Gross margin 900,460.45 ÷ 1,664,625.97 = 54.1%.", [self.PL], [], [], calcs=calcs)
+        self.assertNotIn("unsourced_inputs", r)
+        self.assertEqual(r["unverified_figures"], [])
+
+    def test_a_change_between_two_month_ends_is_sourced(self) -> None:
+        calcs = [({"a": 150083.31, "b": 2533497.55}, "Change 150,083.31\nChange, percent 5.92")]
+        r = report("Working capital rose 150,083.31 (5.9%).", [self.BS], [], [], calcs=calcs)
+        self.assertNotIn("unsourced_inputs", r)
+        # and in an answer, with no calculator: the loan repaid between the two month-ends
+        self.assertEqual(report("Loan repaid: 8,000.00.", [self.BS], [], [])["unverified_figures"], [])
+
+    def test_figures_from_different_rows_are_not_added_up(self) -> None:
+        # revenue of July plus the gross profit of August is no figure of anything
+        odd = 552988.15 + 293931.02
+        r = report(f"Total {odd:,.2f}.", [self.PL], [], [], calcs=[({"x": odd}, f"x {odd:,.2f}")])
+        self.assertEqual(r["unsourced_inputs"], [f"{odd:,.10g}"])
+        self.assertEqual(r["unverified_figures"], [f"{odd:,.2f}"])
+
+    def test_a_figure_off_by_a_cent_is_still_caught(self) -> None:
+        self.assertEqual(report("Q3 gross profit 900,460.46.", [self.PL], [], [])["unverified_figures"], ["900,460.46"])
+
+    def test_a_what_if_with_its_sign_reversed_stays_visible(self) -> None:
+        # a payroll of 30,000 left out: profit falls. Adding it to payroll is right; adding it to profit is the error
+        # the model made on 23 Nov, and a figure of the user's plus a tool's is not accepted as one step
+        user = "We forgot to book 30,000.00 of October payroll."
+        r = report("Payroll after it is booked: 158,299.94.", [self.BS], [user], [])
+        self.assertEqual(r["unverified_figures"], ["158,299.94"])

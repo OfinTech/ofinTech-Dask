@@ -42,7 +42,8 @@ shown in the form.
   other name is asked as `ON_DEMAND` with that model id.
 - System messages are joined into one. Tools go out as `FUNCTION` tools, and tool calls come back as Desk tool
   calls. An assistant message that carries tool calls is sent with `content: null`, as OCI's SDK requires.
-- The answer is asked for whole (`isStream: false`), so it appears at once rather than word by word.
+- The answer is streamed (`isStream: true`, with the token counts at the end), so it appears as it is written. An
+  answer that ends without a finish reason, or with a piece that cannot be read, is not used.
 - The answer's token counts are recorded like any other provider's.
 
 ## Reasoning
@@ -62,6 +63,5 @@ answered. So Desk uses signing only.
 ## Limits
 
 - No model list: OCI lists models through a different API, so you type the endpoint or model id.
-- Desk does not stream these answers yet.
 - A sealed workspace accepts the provider only if its address is on the workspace's own network list, as with any
   other provider.
