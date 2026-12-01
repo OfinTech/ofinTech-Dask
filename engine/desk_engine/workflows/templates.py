@@ -69,6 +69,37 @@ TEMPLATES: list[dict[str, Any]] = [
         },
     },
     {
+        "key": "weekly_dunning",
+        "name": "Weekly reminders to overdue customers",
+        "description": "Every Monday: for each overdue customer who has a saved contact and agreed to be contacted, "
+                       "draft a polite reminder in the customer's language quoting the invoice numbers, amounts and "
+                       "due dates from the ledger, as Gmail drafts (nothing is sent). A reviewer approves, then the "
+                       "team is told the drafts are ready to send. Fill in the customers' e-mails under Customers "
+                       "first, and connect Gmail.",
+        "category": "Receivables",
+        "definition": {
+            "trigger": {"type": "schedule", "cron": "0 8 * * 1"},
+            "steps": [
+                {"id": "draft", "type": "agent", "name": "Draft the reminders", "prompt":
+                    "List customer invoices overdue as of {{today}}, by customer, with each invoice's number, amount "
+                    "and due date — every figure from the receivables report, never your own. Then look the "
+                    "customers up in the address book (the customer_contacts tool). For each overdue customer that "
+                    "has a saved e-mail and is marked as agreed to be contacted, create a Gmail draft (do not send) "
+                    "with a short, polite reminder in that customer's language, quoting their overdue invoices, "
+                    "amounts and due dates, and the total owed. List separately any overdue customer with no saved "
+                    "contact, or not marked as agreed, so the team can follow up another way. Draft nothing for them."},
+                {"id": "any", "type": "condition", "name": "Anything to remind about?",
+                 "left": "{{steps.draft.output}}", "op": "not_empty", "right": ""},
+                {"id": "approve", "type": "approval", "name": "Review the reminders",
+                 "message": "Review the reminder drafts in Gmail before they are sent to customers. The amounts are "
+                            "from the ledger; check the wording and the recipients, then send from Gmail."},
+                {"id": "tell", "type": "notify", "name": "Tell the team", "recipients": "editors",
+                 "channels": ["in_app"], "message":
+                    "Reminder drafts are ready in Gmail for this week's overdue customers.\n\n{{steps.draft.output}}"},
+            ],
+        },
+    },
+    {
         "key": "ap_due",
         "name": "Supplier bills due this week",
         "description": "Every Thursday: list supplier bills due in the next seven days with the cash needed, and ask "

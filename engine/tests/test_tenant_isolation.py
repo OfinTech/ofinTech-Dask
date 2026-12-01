@@ -42,6 +42,7 @@ RESOURCE_TABLES: dict[tuple[str, str], tuple[str, str]] = {
     ("collections", "cid"): ("doc_collections", "id"),
     ("comments", "cid"): ("comments", "id"),
     ("connections", "cid"): ("connections", "id"),
+    ("contacts", "cid"): ("customer_contacts", "id"),
     ("connections", "link_id"): ("channel_links", "id"),
     ("cost-centres", "cid"): ("cost_centres", "id"),
     ("cost-centres", "did"): ("datasets", "id"),

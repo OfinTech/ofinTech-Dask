@@ -873,6 +873,27 @@ MIGRATIONS: list[str] = [
     ALTER TABLE files ADD COLUMN folder_id TEXT;
     CREATE INDEX ix_files_folder ON files(workspace_id, folder_id);
     """,
+    # Customer contacts: an address book the accountant fills, so the Desk can reach a customer about an overdue
+    # invoice over e-mail or WhatsApp. Keyed by the party name exactly as it appears in the ledger, so a reminder
+    # is matched to the right customer by name, not guessed. consent records that the customer agreed to be
+    # contacted (a reminder about the customer's own overdue invoice is a legitimate business message, but the
+    # flag keeps it explicit and is required before any send). No money figure lives here; the amounts come from
+    # the ledger at send time.
+    """
+    CREATE TABLE customer_contacts (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        party TEXT NOT NULL,
+        email TEXT,
+        whatsapp TEXT,
+        consent INTEGER NOT NULL DEFAULT 0,
+        note TEXT,
+        created_by TEXT,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL
+    );
+    CREATE UNIQUE INDEX ix_customer_contacts_party ON customer_contacts(workspace_id, party);
+    """,
 ]
 
 
