@@ -12,10 +12,10 @@ migrations are applied automatically on start-up and are never rewritten once re
   ledger, with a consent flag (the customer agreed to be contacted). The assistant reads it through a new
   read-only `customer_contacts` tool to address a reminder — the invoice numbers and amounts always come from the
   receivables report, never the model, and no figure is stored with the contact. A new workflow template,
-  **Weekly reminders to overdue customers**, draws it together: every Monday it lists overdue invoices, drafts a
-  polite reminder in each customer's language (Gmail drafts, nothing sent) for customers who have a saved contact
-  and consent, lists the ones it skipped, waits for a reviewer's approval, then tells the team the drafts are
-  ready to send. Table `customer_contacts` (migration 25), routes under `/api/w/{ws}/contacts`, the page in
+  **Weekly reminders to overdue customers**, draws it together: every Monday it writes a polite reminder in each
+  customer's language for customers who have a saved e-mail and consent, quoting the invoices, amounts and due
+  dates from the ledger, and lists the ones it skipped. A reviewer sees every message and its recipient and
+  approves; only then are they sent by e-mail, and the team is told what went out. Table `customer_contacts` (migration 25), routes under `/api/w/{ws}/contacts`, the page in
   English, Arabic, Spanish and French. Sending a reminder over WhatsApp to a customer is not wired yet (it needs
   a Meta-approved template and a customer-send tool); the number is stored now, and e-mail works today through
   the template and a connected Gmail. Connecting the business's own WhatsApp Business account is unchanged
