@@ -173,6 +173,25 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Fixed
 
+- **Odoo: four figures a real Odoo 19 got wrong.** The connector had only ever been run against a hand-written
+  stand-in; run against Odoo 19.0 itself (Community, from source, with its demonstration books and added cases;
+  local run of 2 December 2026, every figure checked against the posted journal items of the same database) it
+  connected and read clean books exactly, and was wrong in four cases. (1) Odoo 19 has a new account type,
+  `expense_other` — interest, income tax, exchange losses; the US, Spanish, Belgian and Polish charts use it —
+  which the connector did not know and silently dropped: in that run expenses read 622.27 instead of 5,122.27
+  and the balance sheet was out by the missing 4,500.00. It is now the *Other expenses* section, and a type the
+  connector does not know is placed by its prefix instead of dropped. (2) An archived account with posted
+  entries was left out of both statements (out by 321.00 in that run) and its ledger lines were classed as an
+  asset with no code; accounts are now read with archived ones included. (3) With more than 500 invoices the
+  pages were ordered by date alone, so Odoo returned some invoices twice and left others out: 1,213 invoices
+  came back as 1,213 rows totalling 207,046.50 against Odoo's 207,036.00. The order now ends in the id. (4) An
+  invoice in a foreign currency showed its value in the company's currency beside the invoice's currency code
+  (EUR 2,000.00 as “EUR 2,500.00”); invoices and bills now carry their own amounts, as the QuickBooks and Xero
+  connectors already do. After the change the same run agreed with Odoo on profit, balance sheet, invoices and
+  ledger for both companies over JSON-2; over JSON-RPC, on the same server, the other-expenses, paging and
+  archived-account cases were checked. Not run: Odoo Online, a real Odoo 17 or 18 server, books of more than a
+  few thousand entries.
+
 - **The 13-week forecast's closing balance is no longer quoted without what it leaves out.** Asked for the
   forecast on a trial company, a model gave the balance at the end of week 13 and the list of what is not in it,
   and dropped the monthly averages the tool gives for scale, which stood in a paragraph of their own further

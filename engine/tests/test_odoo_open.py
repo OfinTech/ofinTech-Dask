@@ -25,18 +25,21 @@ LINES = [  # date, account, balance (debit − credit), company
     ("2026-02-05", 1, -12000.0, 1), ("2026-02-05", 5, 12000.0, 1), ("2026-02-15", 2, 1500.0, 1), ("2026-02-15", 4, -1500.0, 1),
     ("2026-01-01", 4, 50000.0, 1), ("2026-01-01", 7, -50000.0, 1), ("2026-02-01", 8, -999.0, 2),
 ]
-MOVES = [
+MOVES = [  # amount_total and amount_residual are unsigned and in the invoice's currency, as Odoo returns them
     {"id": 1, "name": "INV/2026/00001", "partner_id": [9, "Deco Addict"], "invoice_date": "2026-01-10",
-     "invoice_date_due": "2026-02-09", "currency_id": [1, "EUR"], "amount_total_signed": 10000.0,
-     "amount_residual_signed": 10000.0, "payment_state": "not_paid", "move_type": "out_invoice", "state": "posted",
+     "invoice_date_due": "2026-02-09", "currency_id": [1, "EUR"], "amount_total": 10000.0, "amount_residual": 10000.0,
+     "amount_total_signed": 10000.0, "amount_residual_signed": 10000.0, "payment_state": "not_paid",
+     "move_type": "out_invoice", "state": "posted",
      "company_id": 1},
     {"id": 2, "name": "RINV/2026/00001", "partner_id": [9, "Deco Addict"], "invoice_date": "2026-02-01",
-     "invoice_date_due": "2026-02-01", "currency_id": [1, "EUR"], "amount_total_signed": -500.0,
-     "amount_residual_signed": -500.0, "payment_state": "not_paid", "move_type": "out_refund", "state": "posted",
+     "invoice_date_due": "2026-02-01", "currency_id": [1, "EUR"], "amount_total": 500.0, "amount_residual": 500.0,
+     "amount_total_signed": -500.0, "amount_residual_signed": -500.0, "payment_state": "not_paid",
+     "move_type": "out_refund", "state": "posted",
      "company_id": 1},
     {"id": 3, "name": "BILL/2026/01/0001", "partner_id": [11, "Wood Corner"], "invoice_date": "2026-01-20",
-     "invoice_date_due": "2026-02-19", "currency_id": [1, "EUR"], "amount_total_signed": -4000.0,
-     "amount_residual_signed": -4000.0, "payment_state": "partial", "move_type": "in_invoice", "state": "posted",
+     "invoice_date_due": "2026-02-19", "currency_id": [1, "EUR"], "amount_total": 4000.0, "amount_residual": 4000.0,
+     "amount_total_signed": -4000.0, "amount_residual_signed": -4000.0, "payment_state": "partial",
+     "move_type": "in_invoice", "state": "posted",
      "company_id": 1},
 ]
 

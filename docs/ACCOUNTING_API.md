@@ -192,8 +192,14 @@ version 19 or later.
 What the connector reads:
 
 - Figures come from posted journal items, grouped by account, using Odoo's account types. Profit and loss comes
-  from `income`, `income_other`, `expense`, `expense_direct_cost` and `expense_depreciation`. The balance sheet
-  comes from the asset, liability and equity types.
+  from `income`, `income_other`, `expense`, `expense_direct_cost`, `expense_depreciation` and, from Odoo 19,
+  `expense_other` (shown as *Other expenses*). The balance sheet comes from the asset, liability and equity types.
+  An account type newer than the connector is placed by its prefix (`expense_…`, `asset_…`) rather than left
+  out; off-balance accounts are in neither statement.
+- An archived account still shows, because its posted entries are still in the books.
+- Invoices and bills are in their own currency: the amount and the open balance are the ones printed on the
+  invoice, not their value in the company's currency. The statements and the general ledger are in the
+  company's currency.
 - Profit or loss that has not yet been closed into equity appears as *Unallocated earnings*, so the balance sheet
   balances.
 - With several companies, choose one. The connector filters every query by that company.

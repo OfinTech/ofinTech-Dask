@@ -8,6 +8,19 @@
 
 Figures come from posted journal items (``account.move.line``) grouped by account, so the P&L and balance sheet
 use Odoo's own account types and balances: balance = debit − credit in company currency.
+
+Four things a real Odoo 19 showed that a hand-written stand-in did not (local run of 2 Dec 2026, Odoo 19.0
+Community from source, checked against the posted journal items of the same database):
+
+* Odoo 19 added the account type ``expense_other`` (interest, income tax, exchange loss; the US, Spanish, Belgian
+  and Polish charts use it). A type this module does not know is placed by its prefix rather than dropped, because
+  a dropped account leaves the P&L short and the balance sheet out of balance without a word.
+* An archived account (``active`` is false, Odoo 19) still carries its posted lines, so accounts are read with
+  ``active_test`` off. Odoo 17 and 18 have no ``active`` on accounts and ignore the flag.
+* Paging needs a total order: ``invoice_date desc`` alone lets Odoo return the same invoice on two pages and leave
+  another out, so ``id`` breaks the tie.
+* An invoice's own currency goes with its own amounts (``amount_total``, ``amount_residual``), as the other
+  connectors report them; the ``*_signed`` fields are in the company's currency.
 """
 
 from __future__ import annotations
@@ -23,7 +36,7 @@ from ..errors import Invalid, UpstreamError
 from .accounting import add_months, month_start
 
 PL_TYPES = {"income": "Income", "income_other": "Other income", "expense_direct_cost": "Cost of sales",
-            "expense": "Expenses", "expense_depreciation": "Expenses"}
+            "expense": "Expenses", "expense_depreciation": "Expenses", "expense_other": "Other expenses"}
 BS_TYPES = {
     "asset_receivable": ("Assets", "Receivables"), "asset_cash": ("Assets", "Bank and cash"),
     "asset_current": ("Assets", "Current assets"), "asset_prepayments": ("Assets", "Prepayments"),
@@ -35,11 +48,38 @@ BS_TYPES = {
 }
 ACCOUNT_CLASS = {"asset_cash": "Bank", "asset_receivable": "Receivable", "liability_payable": "Payable",
                  "income": "Income", "income_other": "Other income", "expense_direct_cost": "Cost of sales",
-                 "expense": "Expense", "expense_depreciation": "Expense", "equity": "Equity",
-                 "equity_unaffected": "Equity"}
+                 "expense": "Expense", "expense_depreciation": "Expense", "expense_other": "Other expense",
+                 "equity": "Equity", "equity_unaffected": "Equity"}
 PAYMENT_STATUS = {"not_paid": "Open", "partial": "Partially paid", "in_payment": "In payment", "paid": "Paid",
                   "reversed": "Reversed", "invoicing_legacy": "Legacy", "blocked": "Blocked"}
 _ids = itertools.count(1)
+
+
+def pl_section(account_type: str | None) -> str | None:
+    """The P&L section of an Odoo account type, or None when it is not a P&L account. A type newer than this
+    module is placed by its prefix."""
+    t = account_type or ""
+    if t in PL_TYPES:
+        return PL_TYPES[t]
+    if t.startswith("income"):
+        return "Other income"
+    if t.startswith("expense"):
+        return "Other expenses"
+    return None
+
+
+def bs_place(account_type: str | None) -> tuple[str, str] | None:
+    """(section, group) on the balance sheet, or None for a P&L or off-balance account."""
+    t = account_type or ""
+    if t in BS_TYPES:
+        return BS_TYPES[t]
+    if t.startswith("asset"):
+        return ("Assets", "Other assets")
+    if t.startswith("liability"):
+        return ("Liabilities", "Other liabilities")
+    if t.startswith("equity"):
+        return ("Equity", "Equity")
+    return None
 
 
 class OdooClient:
@@ -118,9 +158,12 @@ class OdooClient:
             self.api = "jsonrpc"
         return self.api
 
-    async def call(self, model: str, method: str, *, ids: list[int] | None = None, **kwargs: Any) -> Any:
+    async def call(self, model: str, method: str, *, ids: list[int] | None = None, archived: bool = False,
+                   **kwargs: Any) -> Any:
         api = await self.detect()
         context: dict[str, Any] = {"lang": "en_US"}
+        if archived:
+            context["active_test"] = False  # ignored by a model that has no ``active`` field (accounts in 17/18)
         if self.company_id:
             context["allowed_company_ids"] = [int(self.company_id)]
         if api == "json2":
@@ -161,7 +204,9 @@ class OdooClient:
         return out
 
     async def _accounts(self) -> dict[int, dict[str, Any]]:
-        rows = await self.call("account.account", "search_read", domain=[], fields=["code", "name", "account_type"])
+        # archived accounts too: their posted lines are still in the books
+        rows = await self.call("account.account", "search_read", domain=[], fields=["code", "name", "account_type"],
+                               archived=True)
         return {r["id"]: r for r in rows or []}
 
     @staticmethod
@@ -182,7 +227,7 @@ class OdooClient:
 
     async def profit_and_loss(self, start: date, end: date) -> list[dict[str, Any]]:
         accounts = await self._accounts()
-        pl_ids = [a for a, r in accounts.items() if r.get("account_type") in PL_TYPES]
+        pl_ids = [a for a, r in accounts.items() if pl_section(r.get("account_type"))]
         lines: list[dict[str, Any]] = []
         m = month_start(start)
         while m <= end:
@@ -194,7 +239,7 @@ class OdooClient:
                 acc = accounts.get(aid)
                 if not acc or round(b, 2) == 0:
                     continue
-                section = PL_TYPES[acc["account_type"]]
+                section = pl_section(acc.get("account_type")) or "Other expenses"
                 amount = -b if section in {"Income", "Other income"} else b  # income is a credit balance
                 lines.append({"period": m.isoformat(), "section": section, "account": self._name(acc),
                               "amount": round(amount, 2)})
@@ -211,12 +256,13 @@ class OdooClient:
             if not acc:
                 continue
             t = acc.get("account_type")
-            if t in PL_TYPES:
+            if pl_section(t):
                 unallocated += b
                 continue
-            if t not in BS_TYPES or round(b, 2) == 0:
+            place = bs_place(t)
+            if place is None or round(b, 2) == 0:  # None: off-balance accounts are not part of the balance sheet
                 continue
-            section, group = BS_TYPES[t]
+            section, group = place
             amount = b if section == "Assets" else -b  # liabilities and equity are credit balances
             lines.append({"as_of": as_of.isoformat(), "section": section, "group": group, "account": self._name(acc),
                           "amount": round(amount, 2)})
@@ -236,8 +282,9 @@ class OdooClient:
         offset = 0
         while True:
             rows = await self.call("account.move", "search_read", domain=domain, fields=[
-                "name", "partner_id", "invoice_date", "invoice_date_due", "currency_id", "amount_total_signed",
-                "amount_residual_signed", "payment_state", "move_type"], limit=500, offset=offset, order="invoice_date desc")
+                "name", "partner_id", "invoice_date", "invoice_date_due", "currency_id", "amount_total",
+                "amount_residual", "payment_state", "move_type"], limit=500, offset=offset,
+                order="invoice_date desc, id desc")  # id: a total order, so no invoice repeats across pages
             for r in rows or []:
                 refund = r.get("move_type", "").endswith("refund")
                 sign = -1 if refund else 1
@@ -247,8 +294,9 @@ class OdooClient:
                             "party": partner[1] if isinstance(partner, (list, tuple)) else None,
                             "issue_date": r.get("invoice_date") or None, "due_date": r.get("invoice_date_due") or None,
                             "currency": cur[1] if isinstance(cur, (list, tuple)) else None,
-                            "total": sign * abs(float(r.get("amount_total_signed") or 0)),
-                            "balance": sign * abs(float(r.get("amount_residual_signed") or 0)),
+                            # in the invoice's own currency, the one named beside them
+                            "total": sign * abs(float(r.get("amount_total") or 0)),
+                            "balance": sign * abs(float(r.get("amount_residual") or 0)),
                             "status": ("Credit note " if refund else "") + PAYMENT_STATUS.get(r.get("payment_state"), "")})
             if not rows or len(rows) < 500 or offset > 20000:
                 break
@@ -300,7 +348,9 @@ def odoo_line(r: dict[str, Any], accounts: dict[int, dict[str, Any]],
     acc = accounts.get(aid) or {}
     t = acc.get("account_type") or ""
     cls = ACCOUNT_CLASS.get(t) or ("Asset" if t.startswith("asset") else "Liability" if t.startswith("liability")
-                                   else "Asset")
+                                   else "Other income" if t.startswith("income")
+                                   else "Other expense" if t.startswith("expense")
+                                   else "Equity" if t.startswith("equity") else "Asset")
     tags = []
     for key, pct in (r.get("analytic_distribution") or {}).items():
         for one in str(key).split(","):  # "12,30": one line on two plans at the same percentage
@@ -308,7 +358,7 @@ def odoo_line(r: dict[str, Any], accounts: dict[int, dict[str, Any]],
             tags.append({"dimension": plan, "value": name, "percent": float(pct)})
     move_id, move_name = _m2o(r.get("move_id"))
     return {"date": r.get("date"), "entry": r.get("move_name") or move_name or str(move_id),
-            "type": _m2o(r.get("journal_id"))[1], "account_code": acc.get("code"),
+            "type": _m2o(r.get("journal_id"))[1], "account_code": acc.get("code") or None,
             "account": acc.get("name") or aname or "", "account_class": cls,
             "debit": float(r.get("debit") or 0), "credit": float(r.get("credit") or 0),
             "description": r.get("name") or None, "party": _m2o(r.get("partner_id"))[1], "tags": tags}
