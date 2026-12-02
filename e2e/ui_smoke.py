@@ -505,7 +505,7 @@ def run_steps(pg, base, out, xlsx):
     pg.get_by_role("tab", name="Executive").click()
     assert pg.locator(".nav a").count() == 5 + 2, pg.locator(".nav").inner_text()   # plus Connections and Settings
     pg.get_by_role("tab", name="Accounting").click()
-    assert pg.locator(".nav a").count() == 17 + 2
+    assert pg.locator(".nav a").count() == 18 + 2   # all NAV items (Customers added), plus Connections and Settings
     pg.get_by_role("tab", name="Finance").click()
     pg.goto(f"{base}/#/analysis/forecasts")
     pg.get_by_role("button", name="New forecast").click()

@@ -69,6 +69,42 @@ TEMPLATES: list[dict[str, Any]] = [
         },
     },
     {
+        "key": "weekly_dunning",
+        "name": "Weekly reminders to overdue customers",
+        "description": "Every Monday: write a polite reminder in each overdue customer's language, quoting the "
+                       "invoice numbers, amounts and due dates from the ledger, for customers who have a saved "
+                       "e-mail and agreed to be contacted. A reviewer sees every message and its recipient and "
+                       "approves; only then are they sent by e-mail, and the team is told what went out. Fill in "
+                       "the customers' e-mails under Customers first, and connect Gmail.",
+        "category": "Receivables",
+        "definition": {
+            "trigger": {"type": "schedule", "cron": "0 8 * * 1"},
+            "steps": [
+                {"id": "compose", "type": "agent", "name": "Write the reminders", "prompt":
+                    "List customer invoices overdue as of {{today}}, by customer, with each invoice's number, amount "
+                    "and due date — every figure from the receivables report, never your own. Then look the "
+                    "customers up in the address book (the customer_contacts tool). For each overdue customer that "
+                    "has a saved e-mail and is marked as agreed to be contacted, write the full reminder e-mail — "
+                    "the recipient address, a subject, and a short, polite body in that customer's language quoting "
+                    "their overdue invoices, amounts and due dates and the total owed. Do not send anything yet; set "
+                    "it all out clearly for a reviewer. List separately any overdue customer with no saved contact "
+                    "or not marked as agreed, and write no message for them."},
+                {"id": "any", "type": "condition", "name": "Anything to send?",
+                 "left": "{{steps.compose.output}}", "op": "not_empty", "right": ""},
+                {"id": "approve", "type": "approval", "name": "Approve the reminders",
+                 "message": "Below are the reminder e-mails and their recipients. The amounts come from the ledger. "
+                            "Approve to send them; reject to send nothing."},
+                {"id": "send", "type": "agent", "name": "Send the approved reminders", "prompt":
+                    "The reminder e-mails below were approved. Send each one with gmail_send, exactly as written, to "
+                    "the recipient shown — one e-mail per customer, nothing to anyone not listed, and change no "
+                    "amount. Report who each was sent to.\n\n{{steps.compose.output}}"},
+                {"id": "tell", "type": "notify", "name": "Tell the team", "recipients": "editors",
+                 "channels": ["in_app"], "message":
+                    "This week's overdue-customer reminders were sent:\n\n{{steps.send.output}}"},
+            ],
+        },
+    },
+    {
         "key": "ap_due",
         "name": "Supplier bills due this week",
         "description": "Every Thursday: list supplier bills due in the next seven days with the cash needed, and ask "
