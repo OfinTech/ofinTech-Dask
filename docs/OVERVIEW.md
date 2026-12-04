@@ -78,6 +78,9 @@ overview and the KPI scorecard:
 | Receivables / Payables | Balances by customer or supplier at the month end, opening, invoiced or billed, settled, closing, aged 0–30, 31–60, 61–90 and 90+ days from the document date (each settlement is applied to that party's oldest open documents first), the oldest open document, and a check against the ledger balance. | `GET …/overview/parties/{receivables|payables}?month=` |
 | Anomalies | Postings in the month that break the pattern of the previous months, above a materiality of 1% of average monthly revenue (at least 500): an unusual amount against the six-month average, a regular posting that is missing, a first posting to an account, and the same account, party and amount posted twice within a week. | `GET …/overview/anomalies?month=` |
 
+**Year in review** (`GET …/review`) shows the same ledger's year as cards made to be shared, each figure with the
+number of ledger lines behind it; see `docs/YEAR_IN_REVIEW.md`.
+
 The balance sheet always balances (assets − liabilities = equity by construction); the cash-flow statement reports
 any movement of cash the classification cannot explain. Ratios, targets, forecasts, scenarios and account roles stay
 under **Financial analysis**.

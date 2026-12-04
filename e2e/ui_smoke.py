@@ -501,11 +501,31 @@ def run_steps(pg, base, out, xlsx):
     pg.wait_for_selector("text=Reconciliation and close, last six months")
     pg.wait_for_selector("text=Team, last 14 days")
     pg.screenshot(path=str(out / "oversight.png"))
-    # the view switch only changes the rail; the executive view shows five sections
+    # the year in review: the ledger's year as cards drawn on canvases. Amounts and names start hidden; each card
+    # says in words what it shows, is painted (not a blank canvas), and saves as a PNG.
+    pg.goto(f"{base}/#/review")
+    pg.wait_for_selector(".review-card canvas")
+    cards = pg.locator(".review-card canvas")
+    assert cards.count() >= 4, cards.count()
+    said = cards.evaluate_all("els => els.map(e => e.getAttribute('aria-label') || '')")
+    assert all("ledger lines" in a for a in said), said
+    assert pg.get_by_label("Hide amounts").is_checked() and pg.get_by_label("Hide names").is_checked()
+    assert cards.first.evaluate("c => c.width === 1080 && c.height === 1350 && c.getContext('2d').getImageData(540, 40, 1, 1).data[3] === 255")
+    with pg.expect_download() as card:
+        pg.get_by_role("button", name="Save image").first.click()
+    assert card.value.suggested_filename.endswith("-01-cover.png"), card.value.suggested_filename
+    card.value.save_as(str(out / "review-card-cover.png"))
+    pg.get_by_label("Hide amounts").uncheck()
+    pg.wait_for_function("document.querySelector('.review-card canvas[aria-label*=\"in revenue\"], .review-card canvas[aria-label*=\"more than\"], .review-card canvas[aria-label*=\"less than\"]') !== null")
+    with pg.expect_download() as card:
+        pg.get_by_role("button", name="Save image").nth(1).click()
+    card.value.save_as(str(out / "review-card-revenue.png"))
+    pg.screenshot(path=str(out / "review.png"), full_page=True)
+    # the view switch only changes the rail; the executive view shows six sections (the year in review among them)
     pg.get_by_role("tab", name="Executive").click()
-    assert pg.locator(".nav a").count() == 5 + 2, pg.locator(".nav").inner_text()   # plus Connections and Settings
+    assert pg.locator(".nav a").count() == 6 + 2, pg.locator(".nav").inner_text()   # plus Connections and Settings
     pg.get_by_role("tab", name="Accounting").click()
-    assert pg.locator(".nav a").count() == 18 + 2   # all NAV items (Customers added), plus Connections and Settings
+    assert pg.locator(".nav a").count() == 19 + 2   # all NAV items (Year in review added), plus Connections and Settings
     pg.get_by_role("tab", name="Finance").click()
     pg.goto(f"{base}/#/analysis/forecasts")
     pg.get_by_role("button", name="New forecast").click()

@@ -7,6 +7,22 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Year in review: the company's year as cards made to be shared.** A new **Year in review** page turns the
+  general ledger's year into nine cards — a cover, revenue, the best month, profit, the largest customers, how
+  long customers took to pay, the largest costs, cash, and the books themselves — each drawn at 1080 × 1350 and
+  saved as a PNG (or shared, where the browser can share files). Every figure is worked out from the ledger's own
+  lines with the measures the statements use, and each card says how many ledger lines it came from; nothing is
+  estimated and no model is asked. A card the ledger cannot support (no customer named on the revenue lines, no
+  bank account) is left out with the reason given. The year before is compared only over the same months, and
+  only when the ledger holds all of them. **Amounts and names are hidden until the person chooses to show
+  them**, so a card as it comes carries shares, growth and days, and no customer's name. English, Arabic (right
+  to left), Spanish and French. `docs/YEAR_IN_REVIEW.md`. Checked: 16 engine tests on a company invented for the
+  file, every figure worked out by hand and three of them held to the statements endpoint; the browser smoke
+  test opens the page, reads each card's text alternative, checks a card is painted and saves two as PNG (local
+  run of 4 December 2026 against a build of this branch; the cards were also looked at in English and Arabic,
+  with and without amounts). Not done: fiscal years that are not the calendar year, an assistant tool, sending
+  the cards anywhere.
+
 - **A customer address book, so the Desk can chase an overdue invoice.** The accountant saves each customer's
   e-mail or WhatsApp number under a new **Customers** page, keyed to the party name exactly as it appears in the
   ledger, with a consent flag (the customer agreed to be contacted). The assistant reads it through a new

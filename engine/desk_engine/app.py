@@ -27,6 +27,7 @@ from .agent.harness import Agent
 from .agent.tools import ToolContext, registry
 from .analysis import Analysis
 from .analysis.overview import Overview
+from .analysis.review import Review
 from .analysis.operations import Operations
 from .analysis.statements import Statements
 from .channels.service import Channels
@@ -117,6 +118,7 @@ class Engine:
         self.costcentres = CostCentres(self)
         self.analysis = Analysis(self)
         self.overview = Overview(self)
+        self.review = Review(self)
         self.statements = Statements(self)
         self.operations = Operations(self)
         self.webhooks = Webhooks(self)
