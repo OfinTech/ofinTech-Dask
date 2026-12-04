@@ -29,6 +29,15 @@ async def overview(ctx: Ctx) -> dict[str, Any]:
     return await ctx.engine.overview.get(ctx.ws_id, ctx.workspace, _month(ctx), ctx.request.query_params.get("ledger") or None)
 
 
+@router.get("/api/w/{ws}/review", role="viewer")
+async def year_in_review(ctx: Ctx) -> dict[str, Any]:
+    """The year as a handful of cards (``analysis/review.py``). ``?year=`` picks one; without it, the latest."""
+    raw = ctx.request.query_params.get("year") or None
+    if raw is not None and not (raw.isdigit() and len(raw) == 4):
+        raise Invalid("The year is written YYYY.")
+    return await asyncio.to_thread(ctx.engine.review.get, ctx.ws_id, ctx.workspace, int(raw) if raw else None)
+
+
 @router.get("/api/w/{ws}/overview/profitability", role="viewer")
 async def profitability(ctx: Ctx) -> dict[str, Any]:
     return await asyncio.to_thread(ctx.engine.overview.profitability, ctx.ws_id, ctx.workspace, _month(ctx))
