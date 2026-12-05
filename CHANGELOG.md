@@ -189,6 +189,19 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Fixed
 
+- **Invoice extraction no longer checks its own work.** Given a photo of a Saudi simplified tax invoice (subtotal
+  399.99, VAT 15% 60.00, total 459.99), the assistant wrote VAT 0.00 and total 399.99 and then "net + tax = total
+  ✓" under them (production, 5 December 2026): the sum held because the tax had been set to make it hold. A new
+  read-only tool, `check_invoice`, now holds the figures to the document's own text in code — amounts present,
+  net + tax = total, VAT where the document names VAT or prints a rate (either "15%" or "%15"), the tax against
+  that rate, an amount in the text that is the total plus the rate, line sums, and the date — and says
+  **VERIFIED** or **NOT VERIFIED** with its reasons and what the text does hold. The *invoice-data-extraction*
+  skill (1.1.0) tells the assistant to call it for every invoice, report its verdict as given, never write its
+  own ✓, never set a figure to make the arithmetic work, and read the lines when the text holds them; it no
+  longer says PDF text cannot be read. 12 tests on invented texts shaped like that OCR output; on the case
+  itself the check returns NOT VERIFIED with tax 60.00 and total 459.99 found in the text. Not fixed here: the
+  OCR still loses most of a crumpled photo's table, and a text-only model still cannot see the picture.
+
 - **Odoo: four figures a real Odoo 19 got wrong.** The connector had only ever been run against a hand-written
   stand-in; run against Odoo 19.0 itself (Community, from source, with its demonstration books and added cases;
   local run of 2 December 2026, every figure checked against the posted journal items of the same database) it

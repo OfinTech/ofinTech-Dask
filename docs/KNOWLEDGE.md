@@ -63,6 +63,11 @@ Attach files with the paperclip in the chat box, by dragging them onto it, or by
 - **How the assistant uses them.** It reads a whole file with `read_document`, or searches only the attached files
   with `search_documents` and `document_ids`, and cites passages as usual. In the app the files appear as chips on
   your message; each chip opens the document.
+- **Invoices.** Figures read off an invoice are checked by `check_invoice`, in code, against the text the
+  document was read into: every amount present, net + tax = total, VAT where the document names VAT or prints a
+  rate, the tax against that rate, line sums and the date. The assistant reports its verdict — **VERIFIED** or
+  **NOT VERIFIED** with the reasons — and does not write a check of its own. A photo is read by OCR, so a figure
+  the OCR did not read stays missing and the check says so; it cannot read what the text does not hold.
 
 ## Limits
 
